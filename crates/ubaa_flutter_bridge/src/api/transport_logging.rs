@@ -5,9 +5,20 @@ use tracing_subscriber::filter::filter_fn;
 use tracing_subscriber::prelude::*;
 
 const TRANSPORT_TARGET: &str = "ubaa::transport";
+const SIGNIN_TARGET: &str = "ubaa::signin";
 const SCHOOL_GATE_TARGET: &str = "ubaa::app_service::school_gate";
 const COMMAND_CACHE_TARGET: &str = "ubaa::command::cache";
 const SAFE_FIELDS: [&str; 4] = ["message", "stage", "reason", "elapsed_ms"];
+const SIGNIN_SAFE_FIELDS: [&str; 8] = [
+    "message",
+    "route",
+    "stage",
+    "attempt",
+    "http_status",
+    "upstream_code",
+    "stu_sign_status",
+    "upstream_hint",
+];
 
 pub(super) fn install_default() {
     let subscriber = default_subscriber();
@@ -32,6 +43,14 @@ fn is_safe_diagnostic_event(metadata: &Metadata<'_>) -> bool {
             metadata.level() == &Level::DEBUG
                 && fields.iter().count() == SAFE_FIELDS.len()
                 && SAFE_FIELDS.iter().all(|name| fields.field(name).is_some())
+        }
+        SIGNIN_TARGET => {
+            metadata.is_event()
+                && metadata.level() == &Level::INFO
+                && fields.iter().count() == SIGNIN_SAFE_FIELDS.len()
+                && SIGNIN_SAFE_FIELDS
+                    .iter()
+                    .all(|name| fields.field(name).is_some())
         }
         SCHOOL_GATE_TARGET => {
             metadata.is_event()

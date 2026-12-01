@@ -4,15 +4,22 @@
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::domain::{ActionEligibility, ConnectionMode, SigninActionResult, SigninClass, SigninQr};
+use crate::domain::{
+    ActionEligibility, ConnectionMode, SigninActionResult, SigninClass, SigninQr,
+    SigninWarmupResult,
+};
 use crate::error::{ErrorCode, ErrorKind, Result, UbaaError};
 use crate::ports::HttpRequest;
+
+pub(crate) mod support;
 
 const SIGNIN_ENTRY_URL: &str = "https://iclass.buaa.edu.cn:8346/?type=jumpMyCenter";
 const SIGNIN_LOGIN_URL: &str = "https://iclass.buaa.edu.cn:8347/app/user/login.action";
 const SIGNIN_TODAY_URL: &str =
     "https://iclass.buaa.edu.cn:8347/app/course/get_stu_course_sched.action";
 const REDIRECT_LIMIT: usize = 8;
+pub(crate) const MAX_SIGNIN_TIMEOUT_RETRIES: u32 = 3;
+const SIGNIN_RETRY_BACKOFF: std::time::Duration = std::time::Duration::from_millis(2_500);
 
 pub(crate) use crate::internal::route_state::SigninCredential;
 
@@ -85,6 +92,42 @@ pub(crate) async fn get_today_for_date(
     get_today_once(runtime, true, Some(date)).await
 }
 
+/// 预热当前路线的 iClass 业务会话，并同步校准服务器时钟偏差。
+pub(crate) async fn warmup_signin(
+    runtime: &mut crate::runtime::ClientRuntime,
+) -> Result<SigninWarmupResult> {
+    runtime.feature_state().signin.clear_credential();
+    let classes = match get_today(runtime).await {
+        Ok(classes) => classes,
+        Err(error) => {
+            support::record_signin_diagnostic(
+                runtime,
+                "warmup",
+                1,
+                error.diagnostic().status,
+                error.diagnostic().upstream_code.map(|code| code.to_string()),
+                None,
+                Some(format!("warmup_failed:{:?}", error.code)),
+            );
+            return Err(error);
+        }
+    };
+    let clock_offset_ms = runtime.feature_state().signin_telemetry.clock_offset_ms();
+    support::record_signin_diagnostic(
+        runtime,
+        "warmup",
+        1,
+        Some(200),
+        Some("0".to_owned()),
+        None,
+        Some("session_warmed".to_owned()),
+    );
+    Ok(SigninWarmupResult {
+        clock_offset_ms,
+        classes,
+    })
+}
+
 /// 只读复核唯一课程安排及其当前签到资格。
 pub(crate) async fn preflight_signin(
     runtime: &mut crate::runtime::ClientRuntime,
@@ -110,19 +153,311 @@ pub(crate) async fn preflight_signin(
     }
 }
 
+enum RecheckStatus {
+    Signed,
+    Unsigned,
+    TimedOut,
+    Inconclusive,
+}
+
+fn is_network_timeout(error: &UbaaError) -> bool {
+    error.code == ErrorCode::Timeout && error.kind == ErrorKind::Network
+}
+
+async fn recheck_today_status(
+    runtime: &mut crate::runtime::ClientRuntime,
+    course_id: &str,
+    attempt: u32,
+) -> RecheckStatus {
+    match get_today(runtime).await {
+        Ok(classes) => {
+            let matched = classes
+                .into_iter()
+                .filter(|class| {
+                    class.signin_target.as_deref() == Some(course_id)
+                        || class.course_id == course_id
+                })
+                .collect::<Vec<_>>();
+            if let [class] = matched.as_slice() {
+                match class.sign_status {
+                    Some(1) => {
+                        support::record_signin_diagnostic(
+                            runtime,
+                            "recheck",
+                            attempt,
+                            Some(200),
+                            Some("0".to_owned()),
+                            Some("1".to_owned()),
+                            Some("confirmed_signed".to_owned()),
+                        );
+                        RecheckStatus::Signed
+                    }
+                    Some(0) => {
+                        support::record_signin_diagnostic(
+                            runtime,
+                            "recheck",
+                            attempt,
+                            Some(200),
+                            Some("0".to_owned()),
+                            Some("0".to_owned()),
+                            Some("still_unsigned".to_owned()),
+                        );
+                        RecheckStatus::Unsigned
+                    }
+                    _ => RecheckStatus::Inconclusive,
+                }
+            } else {
+                RecheckStatus::Inconclusive
+            }
+        }
+        Err(error) if is_network_timeout(&error) => {
+            support::record_signin_diagnostic(
+                runtime,
+                "recheck",
+                attempt,
+                None,
+                None,
+                None,
+                Some("recheck_timeout".to_owned()),
+            );
+            RecheckStatus::TimedOut
+        }
+        Err(_) => RecheckStatus::Inconclusive,
+    }
+}
+
 /// 提交课堂签到请求。该接口有意保持低层；宿主调用前必须要求显式写操作确认。
+///
+/// - 网络超时（服务响应较慢）在核实尚未签上的前提下最多重试 3 次（间隔 2.5s）。
+/// - 遇到明确业务拒绝时立即停止重试，并透传脱敏后的服务端原始原因。
+/// - 遇到 `outcome_unknown` 时自动重新拉取今日课程复查是否已签上。
 pub(crate) async fn perform_signin(
     runtime: &mut crate::runtime::ClientRuntime,
     course_id: &str,
 ) -> Result<SigninActionResult> {
-    preflight_signin(runtime, course_id).await?;
-    let credential = current_credential(runtime).await?;
-    let url = build_auto_signin_url(runtime.mode())?;
-    let response = submit_signin(runtime, url, &credential, course_id).await?;
-    if response.status != 200 || final_url_is_authentication(&response.final_url) {
-        return Err(write_outcome_unknown());
+    validate_course_id(course_id)?;
+    runtime.feature_state().signin_telemetry.set_retry_attempt(0);
+    let result = perform_signin_loop(runtime, course_id).await;
+    runtime.feature_state().signin_telemetry.set_retry_attempt(0);
+    result
+}
+
+async fn perform_signin_loop(
+    runtime: &mut crate::runtime::ClientRuntime,
+    course_id: &str,
+) -> Result<SigninActionResult> {
+    let mut sent_any = false;
+    for retry in 0..=MAX_SIGNIN_TIMEOUT_RETRIES {
+        let attempt = retry + 1;
+        runtime
+            .feature_state()
+            .signin_telemetry
+            .set_retry_attempt(retry);
+
+        let classes = match get_today(runtime).await {
+            Ok(classes) => classes,
+            Err(error)
+                if is_network_timeout(&error) && retry < MAX_SIGNIN_TIMEOUT_RETRIES =>
+            {
+                support::record_signin_diagnostic(
+                    runtime,
+                    "preflight",
+                    attempt,
+                    None,
+                    None,
+                    None,
+                    Some("服务响应较慢，等待重试预检".to_owned()),
+                );
+                tokio::time::sleep(SIGNIN_RETRY_BACKOFF).await;
+                continue;
+            }
+            Err(error) => {
+                return if sent_any {
+                    Err(write_outcome_unknown())
+                } else {
+                    Err(error)
+                };
+            }
+        };
+
+        let matches = classes
+            .into_iter()
+            .filter(|class| class.signin_target.as_deref() == Some(course_id))
+            .collect::<Vec<_>>();
+        let [class] = matches.as_slice() else {
+            return if sent_any {
+                Err(write_outcome_unknown())
+            } else if matches.is_empty() {
+                Err(unavailable("今日课程目标已变化，请刷新后重新准备"))
+            } else {
+                Err(upstream_error("今日课程响应包含重复课程安排标识"))
+            };
+        };
+        match class.signin_eligibility {
+            ActionEligibility::Allowed => {}
+            ActionEligibility::Denied if sent_any => {
+                support::record_signin_diagnostic(
+                    runtime,
+                    "recheck",
+                    attempt,
+                    Some(200),
+                    Some("0".to_owned()),
+                    Some("1".to_owned()),
+                    Some("confirmed_signed_before_retry".to_owned()),
+                );
+                return Ok(SigninActionResult {
+                    code: 200,
+                    success: true,
+                    message: "上课成功".to_owned(),
+                });
+            }
+            ActionEligibility::Denied => return Err(unavailable("该课程当前不可重复上课")),
+            ActionEligibility::Unknown => {
+                return if sent_any {
+                    Err(write_outcome_unknown())
+                } else {
+                    Err(upstream_error("每日课程资格缺少必要字段"))
+                };
+            }
+        }
+
+        let credential = match current_credential(runtime).await {
+            Ok(credential) => credential,
+            Err(error)
+                if !sent_any
+                    && is_network_timeout(&error)
+                    && retry < MAX_SIGNIN_TIMEOUT_RETRIES =>
+            {
+                tokio::time::sleep(SIGNIN_RETRY_BACKOFF).await;
+                continue;
+            }
+            Err(error) => {
+                return if sent_any {
+                    Err(write_outcome_unknown())
+                } else {
+                    Err(error)
+                };
+            }
+        };
+        let url = build_auto_signin_url(runtime.mode())?;
+        let before_ms = support::now_epoch_ms();
+        let submit_result = submit_signin(runtime, url, &credential, course_id).await;
+        let after_ms = support::now_epoch_ms();
+        sent_any = true;
+
+        match submit_result {
+            Err(error) if error.is_post_send_network_timeout() => {
+                support::record_signin_diagnostic(
+                    runtime,
+                    "submit",
+                    attempt,
+                    None,
+                    None,
+                    None,
+                    Some("服务响应较慢(提交超时)".to_owned()),
+                );
+                match recheck_today_status(runtime, course_id, attempt).await {
+                    RecheckStatus::Signed => {
+                        return Ok(SigninActionResult {
+                            code: 200,
+                            success: true,
+                            message: "上课成功".to_owned(),
+                        });
+                    }
+                    RecheckStatus::Unsigned | RecheckStatus::TimedOut
+                        if retry < MAX_SIGNIN_TIMEOUT_RETRIES =>
+                    {
+                        tokio::time::sleep(SIGNIN_RETRY_BACKOFF).await;
+                        continue;
+                    }
+                    _ => return Err(error),
+                }
+            }
+            Err(error) if error.code == ErrorCode::OutcomeUnknown => {
+                support::record_signin_diagnostic(
+                    runtime,
+                    "submit",
+                    attempt,
+                    None,
+                    None,
+                    None,
+                    Some("transport_outcome_unknown".to_owned()),
+                );
+                if matches!(
+                    recheck_today_status(runtime, course_id, attempt).await,
+                    RecheckStatus::Signed
+                ) {
+                    return Ok(SigninActionResult {
+                        code: 200,
+                        success: true,
+                        message: "上课成功".to_owned(),
+                    });
+                }
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+            Ok(response) => {
+                let _ = support::calibrate_clock_from_response(
+                    runtime, &response, before_ms, after_ms,
+                );
+                if response.status != 200 || final_url_is_authentication(&response.final_url) {
+                    let hint = if final_url_is_authentication(&response.final_url) {
+                        "auth_redirect_after_send"
+                    } else {
+                        "non_200_http_status"
+                    };
+                    support::record_signin_diagnostic(
+                        runtime,
+                        "submit",
+                        attempt,
+                        Some(response.status),
+                        None,
+                        None,
+                        Some(hint.to_owned()),
+                    );
+                    if matches!(
+                        recheck_today_status(runtime, course_id, attempt).await,
+                        RecheckStatus::Signed
+                    ) {
+                        return Ok(SigninActionResult {
+                            code: 200,
+                            success: true,
+                            message: "上课成功".to_owned(),
+                        });
+                    }
+                    return Err(write_outcome_unknown());
+                }
+
+                let parsed = support::parse_action_response_detailed(&response.body);
+                support::record_signin_diagnostic(
+                    runtime,
+                    "submit",
+                    attempt,
+                    Some(response.status),
+                    parsed.upstream_code.clone(),
+                    parsed.stu_sign_status.clone(),
+                    parsed.hint.clone(),
+                );
+                match support::into_action_result(parsed) {
+                    Ok(action_result) => return Ok(action_result),
+                    Err(unknown_err) => {
+                        if matches!(
+                            recheck_today_status(runtime, course_id, attempt).await,
+                            RecheckStatus::Signed
+                        ) {
+                            return Ok(SigninActionResult {
+                                code: 200,
+                                success: true,
+                                message: "上课成功".to_owned(),
+                            });
+                        }
+                        return Err(unknown_err);
+                    }
+                }
+            }
+        }
     }
-    parse_action_response(&response.body)
+    Err(write_outcome_unknown())
 }
 
 /// 使用当前路线取时，生成扫码客户端可直接打开的地址。
@@ -250,38 +585,7 @@ async fn submit_signin(
 }
 
 fn parse_action_response(body: &[u8]) -> Result<SigninActionResult> {
-    let value: Value = serde_json::from_slice(body)
-        .map_err(|cause| write_outcome_unknown().with_json_error(&cause, body))?;
-    let object = value.as_object().ok_or_else(|| write_outcome_unknown())?;
-    let status = object
-        .get("STATUS")
-        .and_then(action_status)
-        .ok_or_else(|| write_outcome_unknown())?;
-    let success = if matches!(status, 0 | 200) {
-        match object
-            .get("result")
-            .and_then(Value::as_object)
-            .and_then(|result| result.get("stuSignStatus"))
-            .and_then(integer_value)
-            .ok_or_else(|| write_outcome_unknown())?
-        {
-            1 => true,
-            0 => false,
-            _ => return Err(write_outcome_unknown()),
-        }
-    } else {
-        false
-    };
-    Ok(SigninActionResult {
-        code: if success { 200 } else { 400 },
-        success,
-        message: if success {
-            "上课成功"
-        } else {
-            "上课未完成"
-        }
-        .to_owned(),
-    })
+    support::into_action_result(support::parse_action_response_detailed(body))
 }
 
 fn action_status(value: &Value) -> Option<i64> {
@@ -346,7 +650,7 @@ async fn get_today_once(
     let credential = current_credential(runtime).await?;
     // 旧入口仍在每次认证后取当天日期；缓存入口固定同一次捕获的日期。
     let request_date = date.map_or_else(
-        || crate::time::shanghai_compact_date(std::time::SystemTime::now()),
+        || crate::time::shanghai_compact_date(support::calibrated_now(runtime)),
         str::to_owned,
     );
     let request = build_today_request(
@@ -355,7 +659,10 @@ async fn get_today_once(
         &credential.session_id,
         &request_date,
     )?;
+    let before_ms = support::now_epoch_ms();
     let response = runtime.request(request).await?;
+    let after_ms = support::now_epoch_ms();
+    let _ = support::calibrate_clock_from_response(runtime, &response, before_ms, after_ms);
     if response.status != 200 {
         return Err(upstream_error("每日课程查询服务暂时不可用"));
     }
@@ -407,7 +714,10 @@ async fn login(runtime: &mut crate::runtime::ClientRuntime) -> Result<SigninCred
         .append_pair("userLevel", "1")
         .append_pair("verificationType", "2")
         .append_pair("verificationUrl", "");
+    let before_ms = support::now_epoch_ms();
     let response = runtime.request(HttpRequest::get(url.to_string())).await?;
+    let after_ms = support::now_epoch_ms();
+    let _ = support::calibrate_clock_from_response(runtime, &response, before_ms, after_ms);
     if response.status != 200 {
         return Err(upstream_error("无法建立每日课程业务会话"));
     }
@@ -443,7 +753,10 @@ async fn resolve_login_name(runtime: &mut crate::runtime::ClientRuntime) -> Resu
             return Ok(login_name);
         }
         let request_url = runtime.url(&direct_url)?;
+        let before_ms = support::now_epoch_ms();
         let response = runtime.request(HttpRequest::get(request_url)).await?;
+        let after_ms = support::now_epoch_ms();
+        let _ = support::calibrate_clock_from_response(runtime, &response, before_ms, after_ms);
         let final_url = crate::connection::business_redirect_target(&response.final_url, "")?;
         ensure_login_host(&final_url)?;
         if let Some(login_name) = login_name_from_url(final_url.as_str()) {
@@ -568,211 +881,4 @@ fn parse_error() -> UbaaError {
 mod contract_tests;
 
 #[cfg(test)]
-mod tests {
-    use super::{
-        SIGNIN_LOGIN_URL, build_auto_signin_url, build_signin_form, build_signin_url,
-        build_today_request, final_url_is_authentication, integer_value, parse_login_credential,
-        parse_timestamp, signin_checkin_url,
-    };
-
-    #[test]
-    fn 签到二维码时间戳必须是可加偏移的整数() {
-        for body in [
-            br#"{"timestamp":1700000000000}"#.as_slice(),
-            br#"{"timestamp":" 1700000000000 "}"#,
-        ] {
-            assert_eq!(super::qr_timestamp(body, 2_000).unwrap(), 1_700_000_002_000);
-        }
-        for body in [
-            br#"{"timestamp":"invalid"}"#.as_slice(),
-            br#"{"timestamp":1.5}"#,
-            br#"{"timestamp":9223372036854775807}"#,
-        ] {
-            assert_eq!(
-                super::qr_timestamp(body, 1).unwrap_err().code,
-                crate::error::ErrorCode::ParseError,
-            );
-        }
-    }
-
-    #[test]
-    fn 直连与webvpn签到地址生成对齐冻结旧版() {
-        let direct_ts = signin_checkin_url(
-            crate::domain::ConnectionMode::Direct,
-            "app/common/get_timestamp.action",
-            "app/common/get_timestamp.action",
-        )
-        .expect("直连时间戳地址应可构造");
-        assert_eq!(
-            direct_ts,
-            "http://iclass.buaa.edu.cn:8081/app/common/get_timestamp.action"
-        );
-
-        let direct_sign = build_signin_url(
-            crate::domain::ConnectionMode::Direct,
-            "course-123",
-            "1700000000000",
-        )
-        .expect("直连上课提交地址应可构造");
-        assert_eq!(
-            direct_sign,
-            "http://iclass.buaa.edu.cn:8081/eschool/app/course/stu_scan_sign.action?courseSchedId=course-123&timestamp=1700000000000"
-        );
-
-        let vpn_ts = signin_checkin_url(
-            crate::domain::ConnectionMode::WebVpn,
-            "app/common/get_timestamp.action",
-            "app/common/get_timestamp.action",
-        )
-        .expect("WebVPN 时间戳地址应可构造");
-        let vpn_ts_direct =
-            crate::connection::from_webvpn_url(&vpn_ts).expect("WebVPN 应可反向解码");
-        assert_eq!(
-            vpn_ts_direct,
-            "https://iclass.buaa.edu.cn:8347/app/common/get_timestamp.action"
-        );
-
-        let vpn_sign = build_signin_url(
-            crate::domain::ConnectionMode::WebVpn,
-            "course-123",
-            "1700000000000",
-        )
-        .expect("WebVPN 上课提交地址应可构造");
-        let vpn_sign_direct =
-            crate::connection::from_webvpn_url(&vpn_sign).expect("WebVPN 应可反向解码");
-        assert_eq!(
-            vpn_sign_direct,
-            "https://iclass.buaa.edu.cn:8347/app/course/stu_scan_sign.action?courseSchedId=course-123&timestamp=1700000000000"
-        );
-        assert!(!vpn_sign_direct.contains("eschool"));
-    }
-
-    #[test]
-    fn 今日查询请求匹配冻结方法和会话头() {
-        let request = build_today_request(
-            "https://iclass.buaa.edu.cn:8347/app/course/get_stu_course_sched.action",
-            "student-safe",
-            "session-safe",
-            "20260829",
-        )
-        .expect("今日查询请求应可构造");
-        assert_eq!(request.method, crate::ports::HttpMethod::Get);
-        assert_eq!(
-            request.headers.get("sessionId").map(String::as_str),
-            Some("session-safe")
-        );
-        assert!(!request.headers.contains_key("Sessionid"));
-        let url = url::Url::parse(&request.url).expect("请求 URL 应有效");
-        assert_eq!(
-            url.query_pairs().find(|(k, _)| k == "id").unwrap().1,
-            "student-safe"
-        );
-        assert_eq!(
-            url.query_pairs().find(|(k, _)| k == "dateStr").unwrap().1,
-            "20260829"
-        );
-    }
-
-    #[test]
-    fn 时间戳读取冻结的_json字段() {
-        assert_eq!(
-            parse_timestamp(br#"{"timestamp":"1700000000000"}"#).unwrap(),
-            "1700000000000"
-        );
-        assert!(parse_timestamp(br"1700000000000").is_err());
-    }
-
-    #[test]
-    fn 签到业务登录使用冻结旧版入口() {
-        assert_eq!(
-            SIGNIN_LOGIN_URL,
-            "https://iclass.buaa.edu.cn:8347/app/user/login.action"
-        );
-    }
-
-    #[test]
-    fn stu_auto_sign提交使用8181且不带查询串() {
-        let direct = build_auto_signin_url(crate::domain::ConnectionMode::Direct)
-            .expect("直连提交地址应可构造");
-        assert_eq!(
-            direct,
-            "https://iclass.buaa.edu.cn:8181/app/course/stu_auto_sign.action"
-        );
-        let webvpn = build_auto_signin_url(crate::domain::ConnectionMode::WebVpn)
-            .expect("WebVPN 提交地址应可构造");
-        assert_eq!(
-            crate::connection::from_webvpn_url(&webvpn).expect("WebVPN 地址应可反向解码"),
-            direct
-        );
-    }
-
-    #[test]
-    fn stu_auto_sign表单包含六个固定字段() {
-        assert_eq!(
-            build_signin_form("user-safe", "schedule-safe"),
-            vec![
-                ("id", "user-safe".to_owned()),
-                ("courseSchedId", "schedule-safe".to_owned()),
-                ("routerInfo", "02:00:00:00:00:00".to_owned()),
-                ("longitude", "0".to_owned()),
-                ("latitude", "0".to_owned()),
-                ("machineInfo", "Android".to_owned()),
-            ]
-        );
-    }
-
-    #[test]
-    fn 签到结果把所有_sso_落点判定为认证失效以防止误报成功() {
-        assert!(final_url_is_authentication("not a URL"));
-        assert!(final_url_is_authentication(
-            "https://d.buaa.edu.cn/wengine-vpn/cookie"
-        ));
-        assert!(final_url_is_authentication(
-            "https://sso.buaa.edu.cn/login?execution=fixture"
-        ));
-        assert!(final_url_is_authentication(
-            "https://user@sso.buaa.edu.cn/login"
-        ));
-        assert!(final_url_is_authentication(
-            "https://sso.buaa.edu.cn:8443/login"
-        ));
-        assert!(!final_url_is_authentication(
-            "https://sso.buaa.edu.cn.evil.example/login"
-        ));
-        assert!(!final_url_is_authentication(
-            "https://iclass.buaa.edu.cn/login"
-        ));
-    }
-
-    #[test]
-    fn 登录响应包含会话标识时优先使用服务端会话() {
-        let credential = parse_login_credential(
-            r#"{"STATUS":"0","result":{"id":"user-1","sessionId":"session-1"}}"#.as_bytes(),
-        )
-        .expect("包含会话标识的响应应可解析");
-        assert_eq!(credential.user_id, "user-1");
-        assert_eq!(credential.session_id, "session-1");
-    }
-
-    #[test]
-    fn 状态二表示今日没有课程() {
-        let classes = super::parse_today(r#"{"STATUS":"2"}"#).expect("空课程状态应成功");
-        assert_eq!(classes.len(), 0);
-    }
-
-    #[test]
-    fn 签到写响应的数字字符串状态保持兼容() {
-        assert_eq!(integer_value(&serde_json::json!("200")), Some(200));
-        assert_eq!(integer_value(&serde_json::json!("1")), Some(1));
-    }
-}
-
-#[cfg(test)]
-mod diagnostic_tests {
-    #[test]
-    fn 签到业务失败保留状态和阶段() {
-        let error = super::parse_today(r#"{"STATUS":"401","message":"合成会话失效"}"#).unwrap_err();
-        assert_eq!(error.diagnostic().upstream_code, Some(401));
-        assert_eq!(error.diagnostic().stage.as_deref(), Some("today_courses"));
-    }
-}
+mod tests;

@@ -98,6 +98,7 @@ class FeatureDetailList extends StatefulWidget {
     this.onBykcWrite,
     this.onBykcSignWrite,
     this.onSigninWrite,
+    this.signinSchedule,
     this.onFetchSigninQr,
     this.onSaveSigninQr,
     this.onCheckSigninStatus,
@@ -143,6 +144,7 @@ class FeatureDetailList extends StatefulWidget {
   onBykcWrite;
   final BykcSignStarter? onBykcSignWrite;
   final SigninStarter? onSigninWrite;
+  final SigninScheduleAccess? signinSchedule;
   final SigninCourseQrFetcher? onFetchSigninQr;
   final SigninQrImageSaver? onSaveSigninQr;
   final SigninStatusChecker? onCheckSigninStatus;
@@ -388,6 +390,7 @@ class _FeatureDetailListState extends State<FeatureDetailList> {
                       feature: widget.feature,
                       details: visible,
                       onSignin: widget.onSigninWrite,
+                      signinSchedule: widget.signinSchedule,
                       onFetchSigninQr: widget.onFetchSigninQr,
                       onSaveSigninQr: widget.onSaveSigninQr,
                       onCheckSigninStatus: widget.onCheckSigninStatus,

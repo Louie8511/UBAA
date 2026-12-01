@@ -172,6 +172,13 @@ pub struct BridgeSigninQr {
     pub timestamp: i64,
 }
 
+#[derive(Clone, Debug)]
+pub struct BridgeSigninWarmup {
+    pub classes: Vec<BridgeSigninClass>,
+    pub clock_offset_ms: Option<i64>,
+    pub route: BridgeRouteDecision,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum BridgeSpocSubmissionStatus {
     Submitted,

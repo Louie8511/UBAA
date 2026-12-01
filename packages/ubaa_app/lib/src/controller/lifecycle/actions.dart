@@ -10,6 +10,7 @@ import 'package:ubaa_app/src/contracts/backend.dart';
 import 'package:ubaa_app/src/contracts/lifecycle.dart';
 import 'package:ubaa_app/src/contracts/query.dart';
 import 'package:ubaa_app/src/contracts/routing.dart';
+import 'package:ubaa_app/src/contracts/signin/qr.dart' show SigninWarmupBackend;
 import 'package:ubaa_app/src/controller/error_mapper.dart';
 import '../state/activity.dart';
 import '../state/state.dart' show ControllerState;
@@ -126,6 +127,11 @@ mixin ControllerLifecycleActions on ControllerState, ControllerAppService {
     report['report_type'] = 'full_diagnostics';
     report['contains_sensitive_data'] = true;
     final backend = internalBackend;
+    if (backend is SigninWarmupBackend) {
+      report['signin_diagnostics'] = jsonDecode(
+        (backend).exportSigninDiagnostics(),
+      );
+    }
     report['raw_http'] = backend is RawDiagnosticsBackend
         ? jsonDecode((backend as RawDiagnosticsBackend).exportRawDiagnostics())
         : {

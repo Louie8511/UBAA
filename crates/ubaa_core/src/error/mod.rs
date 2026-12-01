@@ -253,12 +253,24 @@ impl UbaaError {
     }
 
     pub(crate) fn with_write_outcome_unknown(mut self, message: &'static str) -> Self {
+        let was_network_timeout =
+            self.code == ErrorCode::Timeout && self.kind == ErrorKind::Network;
         self.code = ErrorCode::OutcomeUnknown;
         self.kind = ErrorKind::Upstream;
         self.retryable = false;
         self.message = message.into();
         self.cause = None;
-        self.with_diagnostic_default("confirmation", "outcome_unknown")
+        if was_network_timeout {
+            self.with_diagnostic_default("confirmation", "timeout_after_send")
+        } else {
+            self.with_diagnostic_default("confirmation", "outcome_unknown")
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn is_post_send_network_timeout(&self) -> bool {
+        self.code == ErrorCode::OutcomeUnknown
+            && self.diagnostic.reason.as_deref() == Some("timeout_after_send")
     }
 
     pub(crate) fn with_diagnostic_default(

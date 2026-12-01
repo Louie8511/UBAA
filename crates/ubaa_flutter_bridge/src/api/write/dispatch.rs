@@ -150,8 +150,10 @@ pub(crate) fn project(
             v.success,
             safe_message(if v.success {
                 "上课成功"
-            } else {
+            } else if v.message.trim().is_empty() || v.message == "上课未完成" {
                 "上课失败"
+            } else {
+                &v.message
             }),
             None,
             None,

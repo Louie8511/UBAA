@@ -74,6 +74,7 @@ impl BridgeClient {
             let impact = pending.cache_impact();
             let expected_route = entry.resolved_route;
             let client = guard.as_mut().ok_or_else(|| disposed_error())?;
+            self.refresh_signin_observer(client);
             let observation = client.observe_write_boundary();
             panic_scope = Some((observation, impact.clone(), expected_route));
             // 所有提交都在 Core 一次解析中绑定确认路线、fresh authority 和最终发送。

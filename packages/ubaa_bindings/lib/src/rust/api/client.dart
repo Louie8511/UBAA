@@ -639,6 +639,9 @@ abstract class BridgeClient implements RustOpaqueInterface {
   /// 用户主动分享完整诊断时读取原始响应；不得用于遥测或普通错误展示。
   String exportRawDiagnostics();
 
+  /// 导出脱敏后的课堂签到诊断 JSON。
+  String exportSigninDiagnostics();
+
   Future<BridgeFinanceRefresh> financeCached({
     required BridgeOfflineCache cache,
   });
@@ -1131,6 +1134,12 @@ abstract class BridgeClient implements RustOpaqueInterface {
   Future<BridgePinnedSigninClasses> signinTodayOnRoute({
     required BridgeConnectionMode route,
   });
+
+  Future<BridgeSigninWarmup> signinWarmup();
+
+  PlatformInt64? signinClockOffsetMs();
+
+  int signinActiveRetryAttempt();
 
   Future<BridgeRoutedSpocAssignmentDetail> spocAssignment({
     required String assignmentId,

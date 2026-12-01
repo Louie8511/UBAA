@@ -2895,6 +2895,30 @@ class BridgeSigninQr {
           timestamp == other.timestamp;
 }
 
+class BridgeSigninWarmup {
+  final List<BridgeSigninClass> classes;
+  final PlatformInt64? clockOffsetMs;
+  final BridgeRouteDecision route;
+
+  const BridgeSigninWarmup({
+    required this.classes,
+    this.clockOffsetMs,
+    required this.route,
+  });
+
+  @override
+  int get hashCode => classes.hashCode ^ clockOffsetMs.hashCode ^ route.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BridgeSigninWarmup &&
+          runtimeType == other.runtimeType &&
+          classes == other.classes &&
+          clockOffsetMs == other.clockOffsetMs &&
+          route == other.route;
+}
+
 class BridgeSpocAssignmentDetail {
   final BridgeSpocSubmitAction? submitAction;
   final String? submitUnavailableReason;

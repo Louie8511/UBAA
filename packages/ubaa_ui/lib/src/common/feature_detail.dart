@@ -83,6 +83,7 @@ class FeatureDetailView extends StatefulWidget {
     this.onBykcWrite,
     this.onBykcSignWrite,
     this.onSigninWrite,
+    this.signinSchedule,
     this.onFetchSigninQr,
     this.onSaveSigninQr,
     this.onCheckSigninStatus,
@@ -151,6 +152,7 @@ class FeatureDetailView extends StatefulWidget {
   onBykcWrite;
   final BykcSignStarter? onBykcSignWrite;
   final SigninStarter? onSigninWrite;
+  final SigninScheduleAccess? signinSchedule;
   final SigninCourseQrFetcher? onFetchSigninQr;
   final SigninQrImageSaver? onSaveSigninQr;
   final SigninStatusChecker? onCheckSigninStatus;
@@ -812,6 +814,7 @@ class FeatureDetailViewState extends State<FeatureDetailView> {
         onBykcWrite: onWrite,
         onBykcSignWrite: widget.onBykcSignWrite,
         onSigninWrite: widget.onSigninWrite,
+        signinSchedule: widget.signinSchedule,
         onFetchSigninQr: widget.onFetchSigninQr,
         onSaveSigninQr: widget.onSaveSigninQr,
         onCheckSigninStatus: widget.onCheckSigninStatus,

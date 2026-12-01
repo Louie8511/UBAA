@@ -1,0 +1,114 @@
+name: iOS 免签 IPA 打包
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 构建模式
+        type: choice
+        options:
+          - release
+          - debug
+        default: release
+      runner:
+        description: GitHub Actions macOS 运行器
+        type: choice
+        options:
+          - macos-latest
+          - xcode-27
+          - macos-26
+        default: macos-latest
+  push:
+    branches:
+      - main
+      - ios-unsigned
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-unsigned-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-unsigned-ipa:
+    if: github.repository != 'BUAASubnet/UBAA' || github.event_name == 'workflow_dispatch'
+    name: 构建 UBAA-unsigned.ipa
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
+    timeout-minutes: 90
+    steps:
+      - name: 检出仓库代码
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 安装锁定 Rust 与 just 工具链
+        uses: ./.github/actions/toolchain
+
+      - name: 安装 iOS 真机 Rust 交叉编译目标
+        shell: bash
+        run: |
+          source scripts/tools/versions.env
+          rustup target add --toolchain "$RUST_VERSION" aarch64-apple-ios
+
+      - name: 缓存 Rust 编译产物
+        uses: ./.github/actions/rust_cache
+        with:
+          kind: ios-unsigned
+
+      - name: 安装并缓存锁定版 Flutter SDK
+        uses: ./.github/actions/flutter
+
+      - name: 选择可用 Xcode 与 iOS SDK
+        shell: bash
+        run: |
+          source scripts/tools/versions.env
+          preferred="/Applications/Xcode_${XCODE_IOS_VERSION}.app/Contents/Developer"
+          if [[ -d "$preferred" ]]; then
+            developer_dir="$preferred"
+          else
+            latest_xcode=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1 || true)
+            if [[ -n "$latest_xcode" && -d "$latest_xcode/Contents/Developer" ]]; then
+              developer_dir="$latest_xcode/Contents/Developer"
+            else
+              developer_dir=$(xcode-select -p)
+            fi
+          fi
+          export DEVELOPER_DIR="$developer_dir"
+          printf 'DEVELOPER_DIR=%s\n' "$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: 执行编译检查、签到单测与 Flutter 静态分析
+        shell: bash
+        run: |
+          cargo check --locked --workspace
+          cargo test --locked -p ubaa-core --features test-contract --test signin
+          cargo test --locked -p ubaa-core --lib signin
+          bash scripts/check/flutter-workspace.sh analyze
+
+      - name: 按方式 A 构建无签名真机包并封装 IPA
+        shell: bash
+        env:
+          BUILD_MODE: ${{ inputs.mode || 'release' }}
+        run: |
+          just flutter-build platform=ios-device "mode=$BUILD_MODE"
+          app_path="apps/ubaa_flutter/build/ios/iphoneos/Runner.app"
+          test -d "$app_path"
+          rm -rf dist/ios
+          mkdir -p dist/ios/Payload
+          cp -RP "$app_path" dist/ios/Payload/Runner.app
+          (
+            cd dist/ios
+            zip -qry "UBAA-unsigned.ipa" Payload
+          )
+          rm -rf dist/ios/Payload
+          ls -lh dist/ios/UBAA-unsigned.ipa
+
+      - name: 上传无签名 IPA 产物
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: UBAA-unsigned-ipa
+          path: dist/ios/UBAA-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14

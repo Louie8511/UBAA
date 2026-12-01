@@ -298,6 +298,16 @@ extension _UbaaAppHostCallbacks on _UbaaAppHostState {
           _controller.prepareBykcWrite(operation, courseId),
       onPrepareBykcSignWrite: _prepareBykcSignWrite,
       onPrepareSigninWrite: _controller.prepareSigninWrite,
+      signinSchedule: SigninScheduleAccess(
+        warmup: _controller.canWarmupSignin
+            ? (courseId) {
+                localOwner.checkCurrent();
+                return _controller.warmupSigninSession(courseId);
+              }
+            : null,
+        clockOffset: () => _controller.signinClockOffset,
+        retryAttempt: () => _controller.signinActiveRetryAttempt,
+      ),
       onFetchSigninQr: _controller.canFetchSigninQr
           ? (courseId, offset) async {
               localOwner.checkCurrent();

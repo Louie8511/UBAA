@@ -166,14 +166,16 @@ fn missing_or_duplicate_exact_target_never_reaches_write_boundary() {
 
 #[test]
 fn explicit_business_false_is_a_determined_result() {
-    for (name, response) in [
+    for (name, response, expected_msg) in [
         (
             "nested-false",
             r#"{"STATUS":"0","ERRMSG":"签到尚未完成","result":{"stuSignStatus":"0"}}"#,
+            "上课失败：签到尚未完成",
         ),
         (
             "top-false",
             r#"{"STATUS":1,"ERRMSG":"请重新登录 token=secret-safe@example.test\n","result":{}}"#,
+            "上课失败：请重新登录 [REDACTED]",
         ),
     ] {
         let scenario = Scenario::new([today_row(SCHEDULE_ID, "signStatus", "0")])
@@ -185,7 +187,8 @@ fn explicit_business_false_is_a_determined_result() {
             .data;
         assert!(!result.success);
         assert_eq!(result.code, 400);
-        assert_eq!(result.message, "上课未完成");
+        assert_eq!(result.message, expected_msg);
+        assert!(!result.message.contains("secret-safe"));
         assert_eq!(scenario.write_count(), 1);
         cleanup(root);
     }

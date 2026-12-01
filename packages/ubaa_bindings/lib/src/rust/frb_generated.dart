@@ -952,6 +952,10 @@ abstract class RustLibApi extends BaseApi {
     required BridgeClient that,
   });
 
+  String crateApiClientBridgeClientExportSigninDiagnostics({
+    required BridgeClient that,
+  });
+
   Future<BridgeFinanceRefresh> crateApiClientBridgeClientFinanceCached({
     required BridgeClient that,
     required BridgeOfflineCache cache,
@@ -1410,6 +1414,18 @@ abstract class RustLibApi extends BaseApi {
   crateApiClientBridgeClientSigninTodayOnRoute({
     required BridgeClient that,
     required BridgeConnectionMode route,
+  });
+
+  Future<BridgeSigninWarmup> crateApiClientBridgeClientSigninWarmup({
+    required BridgeClient that,
+  });
+
+  PlatformInt64? crateApiClientBridgeClientSigninClockOffsetMs({
+    required BridgeClient that,
+  });
+
+  int crateApiClientBridgeClientSigninActiveRetryAttempt({
+    required BridgeClient that,
   });
 
   Future<BridgeRoutedSpocAssignmentDetail>
@@ -8239,6 +8255,42 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  String crateApiClientBridgeClientExportSigninDiagnostics({
+    required BridgeClient that,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBridgeClient(
+            that,
+            serializer,
+          );
+          return pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 352,
+          )!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiClientBridgeClientExportSigninDiagnosticsConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiClientBridgeClientExportSigninDiagnosticsConstMeta =>
+      const TaskConstMeta(
+        debugName: "BridgeClient_export_signin_diagnostics",
+        argNames: ["that"],
+      );
+
+  @override
   Future<BridgeFinanceRefresh> crateApiClientBridgeClientFinanceCached({
     required BridgeClient that,
     required BridgeOfflineCache cache,
@@ -11574,6 +11626,114 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(
         debugName: "BridgeClient_signin_today_on_route",
         argNames: ["that", "route"],
+      );
+
+  @override
+  Future<BridgeSigninWarmup> crateApiClientBridgeClientSigninWarmup({
+    required BridgeClient that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBridgeClient(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 349,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bridge_signin_warmup,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiClientBridgeClientSigninWarmupConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiClientBridgeClientSigninWarmupConstMeta =>
+      const TaskConstMeta(
+        debugName: "BridgeClient_signin_warmup",
+        argNames: ["that"],
+      );
+
+  @override
+  PlatformInt64? crateApiClientBridgeClientSigninClockOffsetMs({
+    required BridgeClient that,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBridgeClient(
+            that,
+            serializer,
+          );
+          return pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 350,
+          )!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_i_64,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiClientBridgeClientSigninClockOffsetMsConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiClientBridgeClientSigninClockOffsetMsConstMeta =>
+      const TaskConstMeta(
+        debugName: "BridgeClient_signin_clock_offset_ms",
+        argNames: ["that"],
+      );
+
+  @override
+  int crateApiClientBridgeClientSigninActiveRetryAttempt({
+    required BridgeClient that,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBridgeClient(
+            that,
+            serializer,
+          );
+          return pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 351,
+          )!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_u_32,
+          decodeErrorData: null,
+        ),
+        constMeta:
+            kCrateApiClientBridgeClientSigninActiveRetryAttemptConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiClientBridgeClientSigninActiveRetryAttemptConstMeta =>
+      const TaskConstMeta(
+        debugName: "BridgeClient_signin_active_retry_attempt",
+        argNames: ["that"],
       );
 
   @override
@@ -23462,6 +23622,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  BridgeSigninWarmup dco_decode_bridge_signin_warmup(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return BridgeSigninWarmup(
+      classes: dco_decode_list_bridge_signin_class(arr[0]),
+      clockOffsetMs: dco_decode_opt_box_autoadd_i_64(arr[1]),
+      route: dco_decode_bridge_route_decision(arr[2]),
+    );
+  }
+
+  @protected
   BridgeRoutedSigninQr dco_decode_bridge_routed_signin_qr(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -34318,6 +34491,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  BridgeSigninWarmup sse_decode_bridge_signin_warmup(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_classes = sse_decode_list_bridge_signin_class(deserializer);
+    var var_clockOffsetMs = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_route = sse_decode_bridge_route_decision(deserializer);
+    return BridgeSigninWarmup(
+      classes: var_classes,
+      clockOffsetMs: var_clockOffsetMs,
+      route: var_route,
+    );
+  }
+
+  @protected
   BridgeRoutedSigninQr sse_decode_bridge_routed_signin_qr(
     SseDeserializer deserializer,
   ) {
@@ -45068,6 +45256,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_bridge_signin_warmup(
+    BridgeSigninWarmup self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_bridge_signin_class(self.classes, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.clockOffsetMs, serializer);
+    sse_encode_bridge_route_decision(self.route, serializer);
+  }
+
+  @protected
   void sse_encode_bridge_routed_signin_qr(
     BridgeRoutedSigninQr self,
     SseSerializer serializer,
@@ -50047,6 +50246,9 @@ class BridgeClientImpl extends RustOpaque implements BridgeClient {
   String exportRawDiagnostics() => RustLib.instance.api
       .crateApiClientBridgeClientExportRawDiagnostics(that: this);
 
+  String exportSigninDiagnostics() => RustLib.instance.api
+      .crateApiClientBridgeClientExportSigninDiagnostics(that: this);
+
   Future<BridgeFinanceRefresh> financeCached({
     required BridgeOfflineCache cache,
   }) => RustLib.instance.api.crateApiClientBridgeClientFinanceCached(
@@ -50786,6 +50988,15 @@ class BridgeClientImpl extends RustOpaque implements BridgeClient {
     that: this,
     route: route,
   );
+
+  Future<BridgeSigninWarmup> signinWarmup() =>
+      RustLib.instance.api.crateApiClientBridgeClientSigninWarmup(that: this);
+
+  PlatformInt64? signinClockOffsetMs() => RustLib.instance.api
+      .crateApiClientBridgeClientSigninClockOffsetMs(that: this);
+
+  int signinActiveRetryAttempt() => RustLib.instance.api
+      .crateApiClientBridgeClientSigninActiveRetryAttempt(that: this);
 
   Future<BridgeRoutedSpocAssignmentDetail> spocAssignment({
     required String assignmentId,

@@ -10,6 +10,14 @@ mixin BridgeBackendRead {
   Future<SigninQr> fetchSigninQr(String courseId, Duration offset) =>
       bridgeFetchSigninQr(_context, courseId, offset);
 
+  Future<FeatureResult> warmupSignin() => bridgeWarmupSignin(_context);
+
+  Duration? get signinClockOffset => bridgeSigninClockOffset(_context);
+
+  int get signinActiveRetryAttempt => bridgeSigninRetryAttempt(_context);
+
+  String exportSigninDiagnostics() => bridgeExportSigninDiagnostics(_context);
+
   String exportRawDiagnostics() => _context.client.exportRawDiagnostics();
 
   Future<CgyyLockDisplaySession> openLockDisplay() async {

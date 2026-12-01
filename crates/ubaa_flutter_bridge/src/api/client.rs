@@ -351,6 +351,7 @@ pub struct BridgeRoutedUserProfile {
 /// FRB opaque client。内部 Core、Session 和路线 runtime 不对 Dart 可见。
 pub struct BridgeClient {
     raw_diagnostics: ubaa_core::facade::RawDiagnostics,
+    pub(crate) signin_observer: RwLock<Option<ubaa_core::facade::SigninTelemetryObserver>>,
     pub(crate) network_control: ubaa_core::facade::ClientNetworkControl,
     pub(super) close_control: ubaa_core::facade::ClientCloseControl,
     pub(crate) inner: super::read_pool::ClientPool,
@@ -389,8 +390,10 @@ impl BridgeClient {
     pub(crate) fn from_core(client: ubaa_core::facade::UbaaClient) -> Self {
         let raw_diagnostics = client.raw_diagnostics();
         raw_diagnostics.enable();
+        let signin_observer = RwLock::new(Some(client.signin_telemetry_observer()));
         Self {
             raw_diagnostics,
+            signin_observer,
             network_control: client.network_control(),
             close_control: client.close_control(),
             auth_control: RwLock::new(client.interactive_login_cancellation()),
@@ -399,6 +402,50 @@ impl BridgeClient {
             inner: super::read_pool::ClientPool::new(client),
             write_intents: tokio::sync::Mutex::new(HashMap::new()),
         }
+    }
+
+    pub(crate) fn refresh_signin_observer(&self, client: &ubaa_core::facade::UbaaClient) {
+        *self
+            .signin_observer
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some(client.signin_telemetry_observer());
+    }
+
+    /// 读取最近一次由 iClass HTTP `Date` 响应头校准的时钟偏差（毫秒）。
+    #[flutter_rust_bridge::frb(sync)]
+    #[must_use]
+    pub fn signin_clock_offset_ms(&self) -> Option<i64> {
+        self.signin_observer
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .and_then(ubaa_core::facade::SigninTelemetryObserver::clock_offset_ms)
+    }
+
+    /// 无阻塞读取当前签到提交的超时重试序号（未在重试时为 `0`）。
+    #[flutter_rust_bridge::frb(sync)]
+    #[must_use]
+    pub fn signin_active_retry_attempt(&self) -> u32 {
+        self.signin_observer
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map_or(0, ubaa_core::facade::SigninTelemetryObserver::retry_attempt)
+    }
+
+    /// 导出当前进程内存中的脱敏课堂签到诊断 JSON。
+    #[flutter_rust_bridge::frb(sync)]
+    #[must_use]
+    pub fn export_signin_diagnostics(&self) -> String {
+        let items = self
+            .signin_observer
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(ubaa_core::facade::SigninTelemetryObserver::diagnostics)
+            .unwrap_or_default();
+        serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_owned())
     }
 
     /// 用户主动分享完整诊断时读取原始响应；不得用于遥测或普通错误展示。
@@ -428,6 +475,10 @@ impl BridgeClient {
         catch_panic(async {
             let mut guard = self.inner.lock().await;
             *guard = None;
+            *self
+                .signin_observer
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
             self.inner.clear_readers().await;
             self.write_intents.lock().await.clear();
             Ok(())
@@ -622,6 +673,7 @@ impl BridgeClient {
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) =
                 reopened.interactive_login_cancellation();
+            self.refresh_signin_observer(&reopened);
             *guard = Some(reopened);
             self.write_intents.lock().await.clear();
             let client = guard.as_ref().ok_or_else(|| disposed_error())?;

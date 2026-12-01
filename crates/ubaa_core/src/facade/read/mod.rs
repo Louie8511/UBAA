@@ -1,7 +1,7 @@
 //! 聚合客户端的只读功能入口。
 
 mod academic;
-mod assignments;
+pub(super) mod assignments;
 mod bykc_catalog;
 pub(super) mod campus;
 mod evaluation;

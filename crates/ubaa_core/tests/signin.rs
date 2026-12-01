@@ -1,3 +1,5 @@
+#[path = "signin/stability_and_warmup.rs"]
+mod stability_and_warmup;
 #[path = "signin/write_authority.rs"]
 mod write_authority;
 

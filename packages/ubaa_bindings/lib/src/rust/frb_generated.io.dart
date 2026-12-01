@@ -2526,6 +2526,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  BridgeSigninWarmup dco_decode_bridge_signin_warmup(dynamic raw);
+
+  @protected
   BridgeRoutedSigninQr dco_decode_bridge_routed_signin_qr(dynamic raw);
 
   @protected
@@ -6526,6 +6529,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BridgeRoutedSigninClasses sse_decode_bridge_routed_signin_classes(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  BridgeSigninWarmup sse_decode_bridge_signin_warmup(
     SseDeserializer deserializer,
   );
 
@@ -11418,6 +11426,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_bridge_routed_signin_classes(
     BridgeRoutedSigninClasses self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_bridge_signin_warmup(
+    BridgeSigninWarmup self,
     SseSerializer serializer,
   );
 

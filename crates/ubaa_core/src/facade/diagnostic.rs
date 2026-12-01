@@ -447,6 +447,33 @@ impl RouteClient {
         Ok(crate::features::feature_result(&self.runtime, data))
     }
 
+    /// 预热当前路线的 iClass 业务会话并校准服务器时钟偏差。
+    ///
+    /// # Errors
+    ///
+    /// 会话校验、网络请求或上游响应处理失败时返回错误。
+    pub async fn signin_warmup(&mut self) -> Result<FeatureResult<crate::domain::SigninWarmupResult>> {
+        self.guard_session_ownership()?;
+        let result = crate::features::signin::warmup_signin(&mut self.runtime).await;
+        let data = self.finish_readonly_operation(result)?;
+        Ok(crate::features::feature_result(&self.runtime, data))
+    }
+
+    /// 读取当前路线最近一次校准的 iClass 时钟偏差（毫秒）。
+    #[must_use]
+    pub fn signin_clock_offset_ms(&self) -> Option<i64> {
+        self.runtime
+            .feature_state()
+            .signin_telemetry
+            .clock_offset_ms()
+    }
+
+    /// 读取当前路线内存中记录的脱敏签到诊断日志。
+    #[must_use]
+    pub fn signin_diagnostics(&self) -> Vec<crate::domain::SigninDiagnosticEntry> {
+        self.runtime.feature_state().signin_telemetry.diagnostics()
+    }
+
     /// 执行指定课程的课堂签到。
     ///
     /// # Errors

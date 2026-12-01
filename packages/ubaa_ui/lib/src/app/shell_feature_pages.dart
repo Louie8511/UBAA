@@ -101,6 +101,7 @@ extension UbaaShellFeaturePages on _UbaaMainShellState {
         onFetchSigninQr: widget.onFetchSigninQr,
         onSaveSigninQr: widget.onSaveSigninQr,
         onCheckSigninStatus: widget.onCheckSigninStatus,
+        signinSchedule: _signinScheduleAccess,
         onSigninWrite: !_hasWriteCommands || widget.onPrepareSigninWrite == null
             ? null
             : _startSigninWrite,

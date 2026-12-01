@@ -28,6 +28,50 @@ Future<SigninQr> bridgeFetchSigninQr(
   }
 }
 
+Future<FeatureResult> bridgeWarmupSignin(BridgeContext backend) async {
+  try {
+    final value = await backend.client.signinWarmup();
+    return bridgeMapSigninHome(
+      value.classes,
+      const FeatureQuery(),
+      bridgeToConnectionMode(value.route.resolvedRoute),
+    );
+  } on BridgeError catch (error, stack) {
+    Error.throwWithStackTrace(bridgeMapError(error), stack);
+  }
+}
+
+Duration? bridgeSigninClockOffset(BridgeContext backend) {
+  try {
+    final ms = backend.client.signinClockOffsetMs()?.toInt();
+    return ms == null ? null : Duration(milliseconds: ms);
+  } on UnimplementedError {
+    return null;
+  } on NoSuchMethodError {
+    return null;
+  }
+}
+
+int bridgeSigninRetryAttempt(BridgeContext backend) {
+  try {
+    return backend.client.signinActiveRetryAttempt();
+  } on UnimplementedError {
+    return 0;
+  } on NoSuchMethodError {
+    return 0;
+  }
+}
+
+String bridgeExportSigninDiagnostics(BridgeContext backend) {
+  try {
+    return backend.client.exportSigninDiagnostics();
+  } on UnimplementedError {
+    return '{"clock_offset_ms":null,"active_retry_attempt":0,"entries":[]}';
+  } on NoSuchMethodError {
+    return '{"clock_offset_ms":null,"active_retry_attempt":0,"entries":[]}';
+  }
+}
+
 Future<FeatureResult> bridgeLoadSigninHome(
   BridgeContext backend,
   FeatureQuery query, {

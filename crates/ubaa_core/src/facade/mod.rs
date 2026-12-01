@@ -70,6 +70,7 @@ pub use crate::domain::{
 mod routing;
 #[path = "client/observation.rs"]
 mod write_observation;
+pub use read::assignments::SigninTelemetryObserver;
 pub use write_observation::WriteBoundaryObservation;
 #[cfg(feature = "test-contract")]
 #[doc(hidden)]
@@ -116,7 +117,8 @@ pub use crate::domain::{
     LibBookLibrary, LibBookReservePreflight, LibBookReserveRequest, LibBookReserveResult,
     LibBookSeat, LibBookStorey, LibBookTimeSlot, LoginInput, LoginOutcome, LoginReadiness,
     ReadonlyFeature, RouteLoginResult, RouteLoginState, RoutePolicy, SafeError, SecretValue,
-    SectionTime, SigninActionResult, SigninClass, SigninQr, SpocAssignmentDetail,
+    SectionTime, SigninActionResult, SigninClass, SigninDiagnosticEntry, SigninQr,
+    SigninWarmupResult, SpocAssignmentDetail,
     SpocAssignmentSummary, SpocAssignments, SpocAssignmentsDiagnostics, SpocAttachment, SpocCourse,
     SpocCourseFile, SpocDownloadReceipt, SpocDownloadTarget, SpocSubmissionStatus,
     SpocSubmitAction, SpocSubmitReceipt, SpocSubmitSummary, SpocSubmittedFile, Term, TodayClass,

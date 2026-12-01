@@ -32,7 +32,7 @@ use super::{
     BridgeRoutedLibBookLibraries, BridgeRoutedLibBookSeats, BridgeRoutedSigninClasses,
     BridgeRoutedSigninQr, BridgeRoutedSpocAssignmentDetail, BridgeRoutedSpocAssignments,
     BridgeRoutedTerms, BridgeRoutedTodayClasses, BridgeRoutedWeeklySchedule, BridgeRoutedWeeks,
-    BridgeRoutedYgdkOverview, BridgeRoutedYgdkRecords, BridgeSigninQr,
+    BridgeRoutedYgdkOverview, BridgeRoutedYgdkRecords, BridgeSigninQr, BridgeSigninWarmup,
 };
 use crate::api::client::{
     BridgeClient, BridgeConnectionMode, BridgeError, BridgeRouteDecision, catch_panic,
@@ -61,6 +61,7 @@ impl BridgeClient {
         catch_panic(async {
             let mut guard = self.inner.read(group).await?;
             let client = guard.as_mut().ok_or_else(|| disposed_error())?;
+            self.refresh_signin_observer(client);
             let routed = call(client).await.map_err(BridgeError::from_routed)?;
             client.persist_business_session(routed.resolution.mode);
             Ok((mapper(routed.data), map_route(routed.resolution)))
@@ -83,6 +84,7 @@ impl BridgeClient {
         catch_panic(async {
             let mut guard = self.inner.lock().await;
             let client = guard.as_mut().ok_or_else(|| disposed_error())?;
+            self.refresh_signin_observer(client);
             let pinned = call(client)
                 .await
                 .map_err(|error| BridgeError::from_core(error, None))?;
@@ -201,6 +203,24 @@ impl BridgeClient {
             )
             .await?;
         Ok(BridgeRoutedSigninClasses { data, route })
+    }
+    pub async fn signin_warmup(&self) -> Result<BridgeSigninWarmup, BridgeError> {
+        catch_panic(async {
+            let mut guard = self.inner.lock().await;
+            let client = guard.as_mut().ok_or_else(|| disposed_error())?;
+            self.refresh_signin_observer(client);
+            let routed = client
+                .signin_warmup()
+                .await
+                .map_err(BridgeError::from_routed)?;
+            client.persist_business_session(routed.resolution.mode);
+            Ok(BridgeSigninWarmup {
+                classes: map_signin_classes(routed.data.classes),
+                clock_offset_ms: routed.data.clock_offset_ms,
+                route: map_route(routed.resolution),
+            })
+        })
+        .await
     }
     pub async fn signin_qr(
         &self,

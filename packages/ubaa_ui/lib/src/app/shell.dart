@@ -1,5 +1,6 @@
 import 'dart:async';
 import '../features/bykc/agenda_conflicts.dart';
+import '../features/bykc/write_flow.dart';
 import '../shared/layout/rail_identity.dart';
 import '../shared/dialogs/confirmation.dart';
 import '../shared/layout/connection_status.dart' show UiConnectionStatusButton;
@@ -149,6 +150,7 @@ class UbaaMainShell extends StatefulWidget {
     this.onPrepareBykcWrite,
     this.onPrepareBykcSignWrite,
     this.onPrepareSigninWrite,
+    this.signinSchedule,
     this.onFetchSigninQr,
     this.onSaveSigninQr,
     this.onCheckSigninStatus,
@@ -279,6 +281,7 @@ class UbaaMainShell extends StatefulWidget {
   onPrepareBykcWrite;
   final BykcSignPreparer? onPrepareBykcSignWrite;
   final SigninPreparer? onPrepareSigninWrite;
+  final SigninScheduleAccess? signinSchedule;
   final SigninCourseQrFetcher? onFetchSigninQr;
   final SigninQrImageSaver? onSaveSigninQr;
   final SigninStatusChecker? onCheckSigninStatus;

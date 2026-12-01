@@ -90,98 +90,49 @@ extension UbaaShellWriteActions on _UbaaMainShellState {
           WriteOperation.bykcDeselectCourse,
         }.contains(operation))
       return;
-    if (operation == WriteOperation.bykcDeselectCourse &&
-        !await uiConfirmIrreversible(
-          context,
-          title: '退选这门课程？',
-          message: '退选后名额可能被他人选走，无法保证再次选上。',
-          action: '确认退选',
-          danger: true,
-        ))
-      return;
-    if (!mounted || _writeBusy) return;
     final generation = _accountGeneration;
     final policy = widget.routePolicy;
-    final page = _readPageKeys[FeatureId.bykc]?.currentState;
-    var attempted = false;
-    WriteOutcome? outcome;
-    String? failure;
-    Object? failureDetails;
-    WriteIntent? intent;
-    _setBykcWriteActive((operation, courseId));
-    page?.beginBykcCourseWrite();
-    try {
-      intent = await run(
-        () => prepare(operation, courseId),
-        expectedOperation: operation,
-      );
-      if (!mounted ||
-          generation != _accountGeneration ||
-          policy != widget.routePolicy ||
-          intent == null)
-        return;
-      attempted = true;
-      outcome = await confirm();
-    } on Object catch (error) {
-      if (mounted && generation == _accountGeneration) {
-        failure = attempted ? '结果未确认，请刷新后查看，勿重复提交' : '提交失败，请刷新后重试';
-        failureDetails = error;
-      }
-    } finally {
-      // 过期或失效的准备结果不能在直接操作结束后变成意外确认页。
-      if (mounted &&
+    await runBykcCourseWriteFlow(
+      context: context,
+      operation: operation,
+      courseId: courseId,
+      run: run,
+      prepare: prepare,
+      confirm: confirm,
+      cancel: _cancelWrite,
+      state: () => widget.writeState,
+      isBusy: () => _writeBusy,
+      isCurrent: () =>
+          mounted &&
           generation == _accountGeneration &&
-          policy == widget.routePolicy &&
-          intent != null &&
-          (outcome == null ||
-              widget.writeState.intent?.intentId == intent.intentId) &&
-          !widget.writeState.isSubmitting) {
-        await _cancelWrite();
-      }
-      try {
-        if (mounted &&
-            generation == _accountGeneration &&
-            policy == widget.routePolicy) {
-          final refreshed = await page?.finishBykcCourseWrite(
-            refresh: attempted,
-          );
-          if (!mounted ||
-              generation != _accountGeneration ||
-              policy != widget.routePolicy)
-            return;
-          if (failure != null) {
-            UbaaFeedback.showWarning(context, failure, failureDetails);
-          } else if (outcome != null) {
-            final success =
-                outcome.result?.success == true &&
-                outcome.result?.outcomeUnknown != true;
-            final label = operation == WriteOperation.bykcSelectCourse
-                ? '选课'
-                : '退选';
-            UbaaFeedback.show(
-              context,
-              success
-                  ? (refreshed == true ? '$label成功' : '$label成功，列表暂未更新')
-                  : outcome.message,
-              error: outcome.error ?? outcome.resultError,
-              kind: success && refreshed == true
-                  ? UbaaFeedbackKind.success
-                  : UbaaFeedbackKind.warning,
-            );
-          }
-        }
-      } on Object {
-        if (mounted && generation == _accountGeneration) {
-          UbaaFeedback.show(
-            context,
-            '列表暂未更新，请刷新后查看',
-            kind: UbaaFeedbackKind.warning,
-          );
-        }
-      } finally {
-        if (mounted) _setBykcWriteActive(null);
-      }
-    }
+          policy == widget.routePolicy,
+      isMounted: () => mounted,
+      setActive: _setBykcWriteActive,
+      page: _readPageKeys[FeatureId.bykc]?.currentState,
+    );
+  }
+
+  SigninScheduleAccess? get _signinScheduleAccess {
+    final host = widget.signinSchedule;
+    final canPerform = _hasWriteCommands && widget.onPrepareSigninWrite != null;
+    if (!canPerform && host == null) return null;
+    return SigninScheduleAccess(
+      perform: host?.perform ?? (canPerform ? _performScheduledSignin : null),
+      warmup: host?.warmup,
+      clockOffset: host?.clockOffset,
+      retryAttempt: host?.retryAttempt,
+    );
+  }
+
+  Future<WriteOutcome?> _performScheduledSignin(SigninPerformAction action) {
+    final prepare = widget.onPrepareSigninWrite;
+    if (prepare == null) return Future.value();
+    return _runDirectWrite(
+      prepare: () => prepare(action),
+      failureMessage: '提交失败，请刷新后重试',
+      expectedOperation: action.operation,
+      rethrowFailure: true,
+    );
   }
 
   Future<void> _startBykcSignWrite(BykcSignAction action) async {
@@ -322,6 +273,7 @@ extension UbaaShellWriteActions on _UbaaMainShellState {
     required WriteOperation expectedOperation,
     Future<bool> Function()? confirmFirst,
     bool showOutcome = true,
+    bool rethrowFailure = false,
   }) async {
     final run = widget.onRunWritePrepare;
     final confirm = widget.onConfirmWrite;
@@ -376,6 +328,9 @@ extension UbaaShellWriteActions on _UbaaMainShellState {
         policy != widget.routePolicy)
       return null;
     if (failure != null) {
+      if (rethrowFailure && !attempted && failureDetails != null) {
+        throw failureDetails;
+      }
       UbaaFeedback.showWarning(context, failure, failureDetails);
     } else if (outcome != null && showOutcome) {
       UbaaFeedback.showOutcome(context, outcome);

@@ -15,6 +15,16 @@ import '../../shared/when.dart'
 import '../../theme.dart' show UbaaTheme;
 import '../../common/tag.dart';
 import 'signin_qr_sheet.dart' show showSigninQrSheet;
+import 'signin_schedule.dart';
+import 'signin_wakelock.dart';
+
+export 'signin_schedule.dart'
+    show
+        SigninReservationEntry,
+        SigninReservationStage,
+        formatSigninCountdown,
+        signinWarmupLead;
+export 'signin_wakelock.dart' show SigninWakelock;
 
 bool uiSupportsParticipationContent(
   FeatureId feature,
@@ -33,6 +43,7 @@ class CourseParticipationContent extends StatelessWidget {
     required this.details,
     required this.evaluationRow,
     this.onSignin,
+    this.signinSchedule,
     this.writesEnabled = true,
     this.onFetchSigninQr,
     this.onSaveSigninQr,
@@ -42,6 +53,7 @@ class CourseParticipationContent extends StatelessWidget {
   final List<FeatureDetail> details;
   final Widget Function(FeatureDetail) evaluationRow;
   final SigninStarter? onSignin;
+  final SigninScheduleAccess? signinSchedule;
   final bool writesEnabled;
   final SigninCourseQrFetcher? onFetchSigninQr;
   final SigninQrImageSaver? onSaveSigninQr;
@@ -52,6 +64,7 @@ class CourseParticipationContent extends StatelessWidget {
       : _SigninList(
           details: details,
           onSignin: onSignin,
+          signinSchedule: signinSchedule,
           writesEnabled: writesEnabled,
           onFetchSigninQr: onFetchSigninQr,
           onSaveSigninQr: onSaveSigninQr,
@@ -111,6 +124,7 @@ class _SigninList extends StatefulWidget {
   const _SigninList({
     required this.details,
     required this.onSignin,
+    required this.signinSchedule,
     required this.writesEnabled,
     required this.onFetchSigninQr,
     required this.onSaveSigninQr,
@@ -118,6 +132,7 @@ class _SigninList extends StatefulWidget {
   });
   final List<FeatureDetail> details;
   final SigninStarter? onSignin;
+  final SigninScheduleAccess? signinSchedule;
   final bool writesEnabled;
   final SigninCourseQrFetcher? onFetchSigninQr;
   final SigninQrImageSaver? onSaveSigninQr;
@@ -128,6 +143,13 @@ class _SigninList extends StatefulWidget {
 
 class _SigninListState extends State<_SigninList> {
   Timer? _tick;
+  Timer? _fastTick;
+  final Map<String, SigninReservationEntry> _reservations = {};
+  bool _wakelockWanted = false;
+  bool _wakelockEnabled = false;
+
+  bool get _hasActiveReservation =>
+      _reservations.values.any((entry) => entry.isActive);
 
   @override
   void didChangeDependencies() {
@@ -142,14 +164,167 @@ class _SigninListState extends State<_SigninList> {
   }
 
   @override
+  void didUpdateWidget(covariant _SigninList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncDetailsWithReservations();
+  }
+
+  @override
   void dispose() {
     _tick?.cancel();
+    _fastTick?.cancel();
+    for (final entry in _reservations.values) {
+      entry.cancelled = true;
+    }
+    if (_wakelockWanted) {
+      unawaited(SigninWakelock.setEnabled(false));
+    }
     super.dispose();
+  }
+
+  void _syncDetailsWithReservations() {
+    if (_reservations.isEmpty) return;
+    var changed = false;
+    for (final detail in widget.details) {
+      final p = detail.presentation as SigninPresentation?;
+      final action = detail.action<SigninPerformAction>();
+      final id = (action?.scheduleId ?? p?.actionTarget ?? '').trim();
+      final entry = _reservations[id];
+      if (entry == null || p == null) continue;
+      entry.beginTime = p.classBeginTime;
+      entry.endTime = p.classEndTime;
+      if (action != null) entry.action = action;
+      if (p.signStatus == 1 && entry.stage != SigninReservationStage.signed) {
+        entry.stage = SigninReservationStage.signed;
+        entry.failureReason = null;
+        changed = true;
+      }
+    }
+    if (changed) _syncReservationLifecycle();
+  }
+
+  void _syncReservationLifecycle() {
+    final active = _hasActiveReservation;
+    if (active && _fastTick == null) {
+      _fastTick = Timer.periodic(const Duration(seconds: 1), (_) {
+        _onScheduledTick();
+      });
+    } else if (!active && _fastTick != null) {
+      _fastTick?.cancel();
+      _fastTick = null;
+    }
+    if (active != _wakelockWanted) {
+      _wakelockWanted = active;
+      unawaited(
+        SigninWakelock.setEnabled(active).then((supported) {
+          if (!mounted || _wakelockWanted != active) return;
+          if (_wakelockEnabled != (active && supported)) {
+            setState(() => _wakelockEnabled = active && supported);
+          }
+        }),
+      );
+    }
+  }
+
+  void _reserveCourse(SigninPerformAction action, SigninPresentation p) {
+    final id = action.scheduleId.trim();
+    if (id.isEmpty) return;
+    final entry = SigninReservationEntry(
+      scheduleId: id,
+      action: action,
+      beginTime: p.classBeginTime,
+      endTime: p.classEndTime,
+    );
+    setState(() {
+      _reservations[id] = entry;
+    });
+    _syncReservationLifecycle();
+    _onScheduledTick();
+  }
+
+  void _cancelReservation(String scheduleId) {
+    final entry = _reservations.remove(scheduleId);
+    if (entry == null) return;
+    entry.cancelled = true;
+    setState(() {});
+    _syncReservationLifecycle();
+  }
+
+  void _onScheduledTick() {
+    if (!mounted) return;
+    _syncDetailsWithReservations();
+    final now = calibratedSigninNow(widget.signinSchedule);
+    for (final entry in _reservations.values.toList(growable: false)) {
+      if (!entry.isActive) continue;
+      final begin = uiParseCampusTime(entry.beginTime, day: now);
+      if (begin == null) continue;
+      final warmupAt = begin.subtract(signinWarmupLead);
+      final submitAt = uiDirectSigninOpensAt(begin);
+      if (!entry.submitStarted && !now.isBefore(submitAt)) {
+        if (entry.stage == SigninReservationStage.warmingUp) continue;
+        entry.submitStarted = true;
+        unawaited(_runSubmit(entry));
+      } else if (!entry.warmupAttempted &&
+          !entry.submitStarted &&
+          !now.isBefore(warmupAt)) {
+        entry.warmupAttempted = true;
+        unawaited(_runWarmup(entry));
+      }
+    }
+    _syncReservationLifecycle();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _runWarmup(SigninReservationEntry entry) async {
+    final warmup = widget.signinSchedule?.warmup;
+    if (warmup == null) return;
+    entry.stage = SigninReservationStage.warmingUp;
+    if (mounted) setState(() {});
+    try {
+      final alreadySigned = await warmup(entry.scheduleId);
+      if (!mounted || entry.cancelled) return;
+      if (alreadySigned) {
+        entry.stage = SigninReservationStage.signed;
+        entry.failureReason = null;
+      } else if (!entry.submitStarted) {
+        entry.stage = SigninReservationStage.waiting;
+      }
+    } on Object {
+      if (!mounted || entry.cancelled) return;
+      if (!entry.submitStarted) {
+        entry.stage = SigninReservationStage.waiting;
+      }
+    } finally {
+      if (mounted && !entry.cancelled) {
+        _onScheduledTick();
+      }
+    }
+  }
+
+  Future<void> _runSubmit(SigninReservationEntry entry) async {
+    await executeScheduledSignin(
+      entry: entry,
+      schedule: widget.signinSchedule,
+      fallbackStarter: widget.onSignin,
+      statusChecker: widget.onCheckSigninStatus,
+      isAlive: () => mounted,
+      onStateChanged: () {
+        if (!mounted) return;
+        _syncReservationLifecycle();
+        setState(() {});
+      },
+    );
+    if (mounted) {
+      _syncReservationLifecycle();
+      setState(() {});
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final now = uiCampusNow();
+    final now = calibratedSigninNow(widget.signinSchedule);
+    final activeBanner = _hasActiveReservation;
+    final coreRetry = widget.signinSchedule?.retryAttempt?.call() ?? 0;
     int rank(FeatureDetail d) {
       final p = d.presentation! as SigninPresentation;
       return switch (signinPhase(p, now).phase) {
@@ -166,19 +341,35 @@ class _SigninListState extends State<_SigninList> {
             final r = a.$3.compareTo(b.$3);
             return r != 0 ? r : a.$1.compareTo(b.$1);
           });
+    final bannerOffset = activeBanner ? 1 : 0;
     return ListView.separated(
       padding: UbaaTheme.pageInsets(context, top: 8),
-      itemCount: ordered.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
-      itemBuilder: (context, index) => _SigninCourseCard(
-        detail: ordered[index].$2,
-        now: now,
-        onSignin: widget.onSignin,
-        writesEnabled: widget.writesEnabled,
-        onFetchSigninQr: widget.onFetchSigninQr,
-        onSaveSigninQr: widget.onSaveSigninQr,
-        onCheckSigninStatus: widget.onCheckSigninStatus,
-      ),
+      itemCount: ordered.length + bannerOffset,
+      separatorBuilder: (_, index) =>
+          SizedBox(height: activeBanner && index == 0 ? 0 : 8),
+      itemBuilder: (context, index) {
+        if (activeBanner && index == 0) {
+          return SigninKeepAwakeBanner(wakelockEnabled: _wakelockEnabled);
+        }
+        final detail = ordered[index - bannerOffset].$2;
+        final action = detail.action<SigninPerformAction>();
+        final p = detail.presentation! as SigninPresentation;
+        final scheduleId = (action?.scheduleId ?? p.actionTarget ?? '').trim();
+        return _SigninCourseCard(
+          detail: detail,
+          now: now,
+          onSignin: widget.onSignin,
+          signinSchedule: widget.signinSchedule,
+          reservation: _reservations[scheduleId],
+          coreRetryAttempt: coreRetry,
+          onReserve: _reserveCourse,
+          onCancelReservation: _cancelReservation,
+          writesEnabled: widget.writesEnabled,
+          onFetchSigninQr: widget.onFetchSigninQr,
+          onSaveSigninQr: widget.onSaveSigninQr,
+          onCheckSigninStatus: widget.onCheckSigninStatus,
+        );
+      },
     );
   }
 }
@@ -188,6 +379,11 @@ class _SigninCourseCard extends StatelessWidget {
     required this.detail,
     required this.now,
     required this.onSignin,
+    required this.signinSchedule,
+    required this.reservation,
+    required this.coreRetryAttempt,
+    required this.onReserve,
+    required this.onCancelReservation,
     required this.writesEnabled,
     required this.onFetchSigninQr,
     required this.onSaveSigninQr,
@@ -196,6 +392,11 @@ class _SigninCourseCard extends StatelessWidget {
   final FeatureDetail detail;
   final DateTime now;
   final SigninStarter? onSignin;
+  final SigninScheduleAccess? signinSchedule;
+  final SigninReservationEntry? reservation;
+  final int coreRetryAttempt;
+  final void Function(SigninPerformAction, SigninPresentation) onReserve;
+  final ValueChanged<String> onCancelReservation;
   final bool writesEnabled;
   final SigninCourseQrFetcher? onFetchSigninQr;
   final SigninQrImageSaver? onSaveSigninQr;
@@ -205,13 +406,24 @@ class _SigninCourseCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = detail.presentation! as SigninPresentation;
     final action = detail.action<SigninPerformAction>();
-    final done = p.signStatus == 1;
+    final done =
+        p.signStatus == 1 ||
+        reservation?.stage == SigninReservationStage.signed;
     final scheduleId = action?.scheduleId.trim() ?? '';
     final allowed =
         action?.eligibility == ActionEligibility.allowed &&
         scheduleId.isNotEmpty;
     final window = signinPhase(p, now);
     final canSignNow = !done && window.phase == SigninPhase.open;
+    final hasSubmitCapability =
+        onSignin != null || signinSchedule?.perform != null;
+    final canReserveBeforeOpen =
+        !done &&
+        action != null &&
+        hasSubmitCapability &&
+        window.submitOpensAt != null &&
+        now.isBefore(window.submitOpensAt!) &&
+        !(reservation?.isActive ?? false);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final fetchQr = onFetchSigninQr;
@@ -236,12 +448,28 @@ class _SigninCourseCard extends StatelessWidget {
       tooltip: '上课二维码',
       icon: const Icon(Icons.qr_code_2_rounded),
     );
-    final signButton = onSignin == null || action == null
+    final reserveButton = canReserveBeforeOpen
+        ? OutlinedButton(
+            style: OutlinedButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              minimumSize: const Size(0, 32),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            onPressed: writesEnabled && allowed
+                ? () => onReserve(action, p)
+                : null,
+            child: const Text('预约签到'),
+          )
+        : null;
+    final signButton = !hasSubmitCapability || action == null
         ? null
         : window.submitOpen
         ? FilledButton(
-            onPressed: writesEnabled && allowed
-                ? () => onSignin!(action)
+            onPressed: writesEnabled && allowed && !(reservation?.isActive ?? false)
+                ? () => (onSignin != null
+                      ? onSignin!(action)
+                      : signinSchedule!.perform!(action))
                 : null,
             child: const Text('上课'),
           )
@@ -253,7 +481,7 @@ class _SigninCourseCard extends StatelessWidget {
             _ => null,
           };
     // 签到窗口内：二维码（给智慧教室扫码）与直接签到并列。
-    final Widget? trailing = done && canShowQr
+    final Widget? primaryTrailing = done && canShowQr
         ? Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -278,6 +506,19 @@ class _SigninCourseCard extends StatelessWidget {
             SigninPhase.ended => const UiTag('未上课'),
             _ => null,
           };
+    final Widget? trailing = reserveButton == null
+        ? primaryTrailing
+        : Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              if (primaryTrailing != null) ...[
+                primaryTrailing,
+                const SizedBox(height: 6),
+              ],
+              reserveButton,
+            ],
+          );
     final time =
         uiShortRange(
           p.classBeginTime,
@@ -291,7 +532,9 @@ class _SigninCourseCard extends StatelessWidget {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(UbaaTheme.cardRadius),
         side: BorderSide(
-          color: canSignNow && !done ? scheme.primary : scheme.outlineVariant,
+          color: (canSignNow && !done) || (reservation?.isActive ?? false)
+              ? scheme.primary
+              : scheme.outlineVariant,
         ),
       ),
       clipBehavior: Clip.antiAlias,
@@ -337,6 +580,15 @@ class _SigninCourseCard extends StatelessWidget {
                     ],
                   ],
                 ),
+                if (reservation != null)
+                  SigninReservationStatusBar(
+                    entry: reservation!,
+                    now: now,
+                    coreRetryAttempt: coreRetryAttempt,
+                    onCancel: reservation!.canCancel
+                        ? () => onCancelReservation(scheduleId)
+                        : null,
+                  ),
               ],
             ),
           ),

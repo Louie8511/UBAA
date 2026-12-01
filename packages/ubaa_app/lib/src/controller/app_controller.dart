@@ -446,6 +446,28 @@ extension AppControllerSigninQr on AppController {
 
   bool get canCheckSigninStatus => internalBackend is SigninReadbackBackend;
 
+  bool get canWarmupSignin => internalBackend is SigninWarmupBackend;
+
+  Duration? get signinClockOffset => internalBackend is SigninWarmupBackend
+      ? (internalBackend as SigninWarmupBackend).signinClockOffset
+      : null;
+
+  int get signinActiveRetryAttempt => internalBackend is SigninWarmupBackend
+      ? (internalBackend as SigninWarmupBackend).signinActiveRetryAttempt
+      : 0;
+
+  Future<bool> warmupSigninSession(String courseId) async {
+    final target = courseId.trim();
+    final result = await _readLatestSignin(warmup: true);
+    if (target.isEmpty) return false;
+    final item = result.details
+        .map((detail) => detail.presentation)
+        .whereType<SigninPresentation>()
+        .where((item) => item.actionTarget?.trim() == target)
+        .firstOrNull;
+    return item?.signStatus == 1;
+  }
+
   Future<bool> checkSigninSigned(String courseId) async {
     final target = courseId.trim();
     if (target.isEmpty) {
@@ -463,7 +485,7 @@ extension AppControllerSigninQr on AppController {
     return item.signStatus == 1;
   }
 
-  Future<FeatureResult> _readLatestSignin() async {
+  Future<FeatureResult> _readLatestSignin({bool warmup = false}) async {
     const feature = FeatureId.signin;
     final scope = internalCaptureReadScope();
     final route = internalRoutePolicyGeneration;
@@ -474,7 +496,7 @@ extension AppControllerSigninQr on AppController {
         !internalReadTransitionBlocked &&
         route == internalRoutePolicyGeneration;
     final backend = scope.backend;
-    if (backend is! SigninReadbackBackend) {
+    if (warmup ? backend is! SigninWarmupBackend : backend is! SigninReadbackBackend) {
       throw const BackendException(UbaaErrorCode.unsupported);
     }
     if (!current()) {
@@ -488,7 +510,9 @@ extension AppControllerSigninQr on AppController {
       feature,
       ReadPriority.urgent,
       current,
-      (backend as SigninReadbackBackend).readSigninAfterWrite,
+      warmup
+          ? (backend as SigninWarmupBackend).warmupSignin
+          : (backend as SigninReadbackBackend).readSigninAfterWrite,
     );
     if (!current() ||
         internalSnapshots[feature]?.readContext?.requestRevision !=

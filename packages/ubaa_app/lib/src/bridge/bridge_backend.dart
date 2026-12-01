@@ -64,7 +64,13 @@ import 'features/profile/reader.dart'
     show bridgeReadCachedProfile, bridgeRefreshProfile;
 import 'features/schedule/reader.dart' show bridgeBeginScheduleImport;
 import 'features/signin/reader.dart'
-    show bridgeFetchSigninQr, bridgeLoadSigninHome;
+    show
+        bridgeExportSigninDiagnostics,
+        bridgeFetchSigninQr,
+        bridgeLoadSigninHome,
+        bridgeSigninClockOffset,
+        bridgeSigninRetryAttempt,
+        bridgeWarmupSignin;
 import 'read/progressive.dart' show bridgeBeginProgressiveRead;
 import 'features/ygdk/reader.dart'
     show bridgeLoadYgdkOverviewOnRoute, bridgeLoadYgdkRecordsOnRoute;
@@ -136,6 +142,7 @@ class BridgeBackend
         CgyyLockDisplayBackend,
         FeatureQueryBackend,
         SigninQrBackend,
+        SigninWarmupBackend,
         SigninReadbackBackend,
         BykcReadbackBackend,
         LibbookReadbackBackend,

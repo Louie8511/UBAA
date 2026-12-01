@@ -27,6 +27,92 @@ pub(crate) enum StudentKind {
     Graduate,
 }
 
+/// 签到时钟校准与脱敏诊断的路线内状态（不持久化、不跨路线复用）。
+#[derive(Default)]
+pub(crate) struct SigninTelemetry {
+    clock_offset_ms: std::sync::Mutex<Option<i64>>,
+    retry_attempt: std::sync::atomic::AtomicU32,
+    diagnostics: std::sync::Mutex<std::collections::VecDeque<crate::domain::SigninDiagnosticEntry>>,
+}
+
+impl std::fmt::Debug for SigninTelemetry {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let diag_len = self
+            .diagnostics
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len();
+        formatter
+            .debug_struct("SigninTelemetry")
+            .field("clock_offset_ms", &self.clock_offset_ms())
+            .field(
+                "retry_attempt",
+                &self.retry_attempt.load(std::sync::atomic::Ordering::Acquire),
+            )
+            .field("diagnostics_len", &diag_len)
+            .finish()
+    }
+}
+
+impl SigninTelemetry {
+    const MAX_DIAGNOSTICS: usize = 24;
+
+    pub(crate) fn clock_offset_ms(&self) -> Option<i64> {
+        *self
+            .clock_offset_ms
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn set_clock_offset_ms(&self, offset_ms: i64) {
+        *self
+            .clock_offset_ms
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(offset_ms);
+    }
+
+    pub(crate) fn retry_attempt(&self) -> u32 {
+        self.retry_attempt.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(crate) fn set_retry_attempt(&self, attempt: u32) {
+        self.retry_attempt
+            .store(attempt, std::sync::atomic::Ordering::Release);
+    }
+
+    pub(crate) fn push_diagnostic(&self, entry: crate::domain::SigninDiagnosticEntry) {
+        let mut guard = self
+            .diagnostics
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.len() >= Self::MAX_DIAGNOSTICS {
+            guard.pop_front();
+        }
+        guard.push_back(entry);
+    }
+
+    pub(crate) fn diagnostics(&self) -> Vec<crate::domain::SigninDiagnosticEntry> {
+        self.diagnostics
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) fn clear(&self) {
+        *self
+            .clock_offset_ms
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        self.set_retry_attempt(0);
+        self.diagnostics
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+    }
+}
+
 /// 仅由一条路线/一个客户端的运行时和读取工作线程共享的状态。
 #[derive(Debug, Default)]
 pub(crate) struct RouteFeatureState {
@@ -38,6 +124,7 @@ pub(crate) struct RouteFeatureState {
     pub(crate) libbook: LibBookState,
     pub(crate) classroom: ClassroomState,
     pub(crate) signin: SigninState,
+    pub(crate) signin_telemetry: SigninTelemetry,
     pub(crate) spoc: SpocState,
     pub(crate) judge: JudgeState,
     pub(crate) ygdk: YgdkState,
@@ -92,6 +179,7 @@ impl RouteFeatureState {
         self.libbook.clear();
         self.classroom.clear();
         self.signin.clear();
+        self.signin_telemetry.clear();
         self.spoc.clear();
         self.judge.clear();
         self.ygdk.clear();

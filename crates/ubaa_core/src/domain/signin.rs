@@ -39,3 +39,33 @@ pub struct SigninActionResult {
     pub success: bool,
     pub message: String,
 }
+
+/// 课堂签到会话预热与服务器时钟校准结果。
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SigninWarmupResult {
+    /// 由上游 HTTP `Date` 响应头计算的时钟偏差（`server_ms - local_ms`）。
+    pub clock_offset_ms: Option<i64>,
+    /// 预热期间同步核验的今日课程列表。
+    pub classes: Vec<SigninClass>,
+}
+
+/// 脱敏后的课堂签到诊断日志条目（不含账号、会话、Cookie 或课程隐私标识）。
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SigninDiagnosticEntry {
+    /// 请求经过的路线（`direct` 或 `webvpn`）。
+    pub route: String,
+    /// 诊断所处阶段（`warmup`、`preflight`、`submit`、`recheck`）。
+    pub stage: String,
+    /// 当前尝试次数（从 `1` 开始计数）。
+    pub attempt: u32,
+    /// HTTP 状态码；传输异常未收到响应时为空。
+    pub http_status: Option<u16>,
+    /// 服务端顶层 `STATUS` 值摘要。
+    pub upstream_code: Option<String>,
+    /// 服务端 `result.stuSignStatus` 值摘要。
+    pub stu_sign_status: Option<String>,
+    /// 脱敏后的服务端提示文本或传输分类原因。
+    pub hint: Option<String>,
+}

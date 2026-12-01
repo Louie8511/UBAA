@@ -33,6 +33,34 @@ typedef SigninPreparer =
 /// 课堂签到启动回调；不得从展示字段重建目标或资格。
 typedef SigninStarter = Future<void> Function(SigninPerformAction action);
 
+/// 课堂签到会话预热回调：刷新 iClass 会话并校准服务端时钟，若课程已签到则返回 true。
+typedef SigninWarmupRunner = Future<bool> Function(String courseId);
+
+/// 读取最近一次校准得到的服务端时钟偏差（`server_now - local_now`）。
+typedef SigninClockOffsetReader = Duration? Function();
+
+/// 读取底层签到提交当前的超时重试序号（0 表示首次尝试或未在重试）。
+typedef SigninRetryAttemptReader = int Function();
+
+/// 执行课堂签到并返回完整写入结果，供预约签到展示失败原因或重试状态。
+typedef SigninOutcomeRunner =
+    Future<WriteOutcome?> Function(SigninPerformAction action);
+
+/// 每日课程预约签到的平台与协调器能力集合。
+final class SigninScheduleAccess {
+  const SigninScheduleAccess({
+    this.perform,
+    this.warmup,
+    this.clockOffset,
+    this.retryAttempt,
+  });
+
+  final SigninOutcomeRunner? perform;
+  final SigninWarmupRunner? warmup;
+  final SigninClockOffsetReader? clockOffset;
+  final SigninRetryAttemptReader? retryAttempt;
+}
+
 /// 释放尚未提交的一次性意图；成功表示 Bridge 已移除对应 pending 状态。
 typedef WriteIntentDiscarder = Future<void> Function(String intentId);
 
