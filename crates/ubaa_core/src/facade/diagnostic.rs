@@ -468,6 +468,12 @@ impl RouteClient {
             .clock_offset_ms()
     }
 
+    /// 读取当前路线正在执行的签到超时重试序号（未在重试时为 `0`）。
+    #[must_use]
+    pub fn signin_retry_attempt(&self) -> u32 {
+        self.runtime.feature_state().signin_telemetry.retry_attempt()
+    }
+
     /// 读取当前路线内存中记录的脱敏签到诊断日志。
     #[must_use]
     pub fn signin_diagnostics(&self) -> Vec<crate::domain::SigninDiagnosticEntry> {

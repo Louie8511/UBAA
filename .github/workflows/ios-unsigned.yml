@@ -82,28 +82,55 @@ jobs:
       - name: 执行编译检查、签到单测与 Flutter 静态分析
         shell: bash
         run: |
-          cargo check --locked --workspace
-          cargo test --locked -p ubaa-core --features test-contract --test signin
-          cargo test --locked -p ubaa-core --lib signin
-          bash scripts/check/flutter-workspace.sh analyze
+          set -o pipefail
+          {
+            cargo check --locked --workspace
+            cargo test --locked -p ubaa-core --features test-contract --test signin
+            cargo test --locked -p ubaa-core --lib signin
+            cargo test --locked -p ubaa_flutter_bridge signin
+            "$UBAA_FLUTTER_HOME/bin/flutter" pub get --enforce-lockfile
+            "$UBAA_FLUTTER_HOME/bin/flutter" analyze --no-fatal-infos \
+              packages/ubaa_bindings packages/ubaa_domain packages/ubaa_platform \
+              packages/ubaa_app packages/ubaa_ui packages/ubaa_host apps/ubaa_flutter
+            (
+              cd packages/ubaa_ui
+              "$UBAA_FLUTTER_HOME/bin/flutter" test --no-pub \
+                test/features/signin/schedule_test.dart \
+                test/features/assignments/time_window_test.dart \
+                test/features/assignments/signin_idle_test.dart \
+                test/features/signin/actions_test.dart
+            )
+          } 2>&1 | tee "$RUNNER_TEMP/verify.log"
 
       - name: 按方式 A 构建无签名真机包并封装 IPA
         shell: bash
         env:
           BUILD_MODE: ${{ inputs.mode || 'release' }}
         run: |
-          just flutter-build platform=ios-device "mode=$BUILD_MODE"
-          app_path="apps/ubaa_flutter/build/ios/iphoneos/Runner.app"
-          test -d "$app_path"
-          rm -rf dist/ios
-          mkdir -p dist/ios/Payload
-          cp -RP "$app_path" dist/ios/Payload/Runner.app
-          (
-            cd dist/ios
-            zip -qry "UBAA-unsigned.ipa" Payload
-          )
-          rm -rf dist/ios/Payload
-          ls -lh dist/ios/UBAA-unsigned.ipa
+          set -o pipefail
+          {
+            just flutter-build platform=ios-device "mode=$BUILD_MODE"
+            app_path="apps/ubaa_flutter/build/ios/iphoneos/Runner.app"
+            test -d "$app_path"
+            rm -rf dist/ios
+            mkdir -p dist/ios/Payload
+            cp -RP "$app_path" dist/ios/Payload/Runner.app
+            (
+              cd dist/ios
+              zip -qry "UBAA-unsigned.ipa" Payload
+            )
+            rm -rf dist/ios/Payload
+            ls -lh dist/ios/UBAA-unsigned.ipa
+          } 2>&1 | tee "$RUNNER_TEMP/ios-build.log"
+
+      - name: 保存失败诊断日志
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-build-diagnostics
+          path: ${{ runner.temp }}/*.log
+          if-no-files-found: ignore
+          retention-days: 3
 
       - name: 上传无签名 IPA 产物
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

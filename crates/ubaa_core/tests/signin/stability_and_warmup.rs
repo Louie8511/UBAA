@@ -156,7 +156,7 @@ fn build_client(name: &str, transport: ScriptedSignin) -> (RouteClient, std::pat
     (client, root)
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn 会话预热强制刷新_iclass_会话并校准服务端时钟() {
     let transport = ScriptedSignin::new([today_json(0), today_json(0)], [])
         .with_date_header("Wed, 28 Oct 2026 00:00:00 GMT");
@@ -174,13 +174,13 @@ async fn 会话预热强制刷新_iclass_会话并校准服务端时钟() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn 提交超时先复查状态并在未签上时有限重试直至成功() {
     let transport = ScriptedSignin::new(
         [
-            today_json(0), // attempt 0 权威复核
-            today_json(0), // attempt 0 超时后复查仍未签到
             today_json(0), // attempt 1 权威复核
+            today_json(0), // attempt 1 超时后复查仍未签到
+            today_json(0), // attempt 2 权威复核
         ],
         [
             SubmitOutcome::Timeout,
@@ -202,13 +202,13 @@ async fn 提交超时先复查状态并在未签上时有限重试直至成功()
     assert_eq!(transport.write_calls(), 2);
     assert_eq!(client.signin_retry_attempt(), 0);
     let diagnostics = client.signin_diagnostics();
-    assert!(diagnostics.iter().any(|d| d.stage == "submit" && d.attempt == 0));
     assert!(diagnostics.iter().any(|d| d.stage == "submit" && d.attempt == 1));
+    assert!(diagnostics.iter().any(|d| d.stage == "submit" && d.attempt == 2));
 
     let _ = std::fs::remove_dir_all(root);
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn 提交超时最多重试三次且超过上限停止() {
     let transport = ScriptedSignin::new(
         [

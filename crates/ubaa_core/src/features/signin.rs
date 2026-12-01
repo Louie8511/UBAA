@@ -584,10 +584,6 @@ async fn submit_signin(
     runtime.request_non_idempotent(request).await
 }
 
-fn parse_action_response(body: &[u8]) -> Result<SigninActionResult> {
-    support::into_action_result(support::parse_action_response_detailed(body))
-}
-
 fn action_status(value: &Value) -> Option<i64> {
     if value.as_str() == Some("success") {
         Some(0)
