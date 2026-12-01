@@ -123,6 +123,21 @@ jobs:
             ls -lh dist/ios/UBAA-unsigned.ipa
           } 2>&1 | tee "$RUNNER_TEMP/ios-build.log"
 
+      - name: 输出失败摘要与保存诊断日志
+        if: failure()
+        shell: bash
+        run: |
+          python3 -c '
+          import glob, pathlib
+          for f in sorted(glob.glob("'"$RUNNER_TEMP"'/*.log")):
+              lines = pathlib.Path(f).read_text(errors="replace").splitlines()
+              tail = lines[-35:]
+              for l in tail:
+                  clean = l.replace("%", "%25").replace("\r", "").replace("\n", "")
+                  if clean.strip():
+                      print(f"::error::{pathlib.Path(f).name}: {clean}")
+          '
+
       - name: 保存失败诊断日志
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

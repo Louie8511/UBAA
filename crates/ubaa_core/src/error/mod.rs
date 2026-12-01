@@ -261,7 +261,7 @@ impl UbaaError {
         self.message = message.into();
         self.cause = None;
         if was_network_timeout {
-            self.with_diagnostic_default("confirmation", "timeout_after_send")
+            self.with_diagnostic("confirmation", "timeout_after_send")
         } else {
             self.with_diagnostic_default("confirmation", "outcome_unknown")
         }
