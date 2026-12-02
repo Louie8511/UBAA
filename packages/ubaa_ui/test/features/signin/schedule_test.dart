@@ -193,6 +193,7 @@ void main() {
 
   testWidgets('实时展示第 N 次重试并在结果未知但复查已签到时显示已签到', (tester) async {
     SigninWakelock.debugOverride = (_) async => true;
+    var clockOffset = Duration.zero;
     var retryAttempt = 2;
     final submitCompleter = Completer<WriteOutcome?>();
 
@@ -203,7 +204,7 @@ void main() {
           _buildSigninHarness(
             onCheckStatus: (_) async => true,
             schedule: SigninScheduleAccess(
-              clockOffset: () => const Duration(minutes: 1),
+              clockOffset: () => clockOffset,
               retryAttempt: () => retryAttempt,
               perform: (_) => submitCompleter.future,
             ),
@@ -212,6 +213,8 @@ void main() {
 
         await tester.tap(find.widgetWithText(OutlinedButton, '预约签到'));
         await tester.pump();
+        clockOffset = const Duration(minutes: 1);
+        await tester.pump(const Duration(seconds: 1));
         expect(find.text('第 2 次重试'), findsOneWidget);
 
         retryAttempt = 0;
