@@ -129,7 +129,7 @@ mixin ControllerLifecycleActions on ControllerState, ControllerAppService {
     final backend = internalBackend;
     if (backend is SigninWarmupBackend) {
       report['signin_diagnostics'] = jsonDecode(
-        (backend).exportSigninDiagnostics(),
+        (backend as SigninWarmupBackend).exportSigninDiagnostics(),
       );
     }
     report['raw_http'] = backend is RawDiagnosticsBackend

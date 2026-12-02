@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math' show max;
-import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:ubaa_domain/ubaa_domain.dart';
 import '../../shared/when.dart'
@@ -9,7 +8,6 @@ import '../../theme.dart' show UbaaTheme;
 import '../../write_callbacks.dart';
 
 /// 会话预热提前量：课前 4 分 30 秒。
-@visibleForTesting
 const signinWarmupLead = Duration(minutes: 4, seconds: 30);
 
 /// 准备阶段网络超时的最大重试次数与退避间隔。
@@ -17,7 +15,6 @@ const _maxPrepareTimeoutRetries = 3;
 const _prepareRetryBackoff = Duration(milliseconds: 2500);
 
 /// 预约签到的实时阶段。
-@visibleForTesting
 enum SigninReservationStage {
   waiting,
   warmingUp,
@@ -28,7 +25,6 @@ enum SigninReservationStage {
 }
 
 /// 单门课程的预约签到状态快照。
-@visibleForTesting
 final class SigninReservationEntry {
   SigninReservationEntry({
     required this.scheduleId,
@@ -67,7 +63,6 @@ final class SigninReservationEntry {
 }
 
 /// 格式化预约签到剩余倒计时（`mm:ss` 或 `HH:mm:ss`）。
-@visibleForTesting
 String formatSigninCountdown(Duration remaining) {
   final totalSeconds = remaining.isNegative ? 0 : (remaining.inMilliseconds + 999) ~/ 1000;
   final hours = totalSeconds ~/ 3600;

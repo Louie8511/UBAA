@@ -31,6 +31,7 @@ void main() {
                     operation: WriteOperation.signinPerform,
                     success: true,
                     message: '上课成功',
+                    outcomeUnknown: false,
                   ),
                 ),
               ),
@@ -86,6 +87,7 @@ void main() {
                     operation: WriteOperation.signinPerform,
                     success: true,
                     message: '上课成功',
+                    outcomeUnknown: false,
                   ),
                 );
               },
@@ -151,6 +153,7 @@ void main() {
                     operation: WriteOperation.signinPerform,
                     success: false,
                     message: '上课失败：设备或位置参数不满足签到要求',
+                    outcomeUnknown: false,
                   ),
                   resultError: UiError(
                     code: UbaaErrorCode.businessRejected,
