@@ -130,12 +130,11 @@ jobs:
           python3 -c '
           import glob, pathlib
           for f in sorted(glob.glob("'"$RUNNER_TEMP"'/*.log")):
-              lines = pathlib.Path(f).read_text(errors="replace").splitlines()
-              tail = lines[-35:]
-              for l in tail:
-                  clean = l.replace("%", "%25").replace("\r", "").replace("\n", "")
-                  if clean.strip():
-                      print(f"::error::{pathlib.Path(f).name}: {clean}")
+              lines = [l.strip() for l in pathlib.Path(f).read_text(errors="replace").splitlines() if l.strip()]
+              tail = lines[-25:]
+              for idx in range(0, len(tail), 5):
+                  chunk = " | ".join(tail[idx:idx+5]).replace("%", "%25").replace("\r", "").replace("\n", "")
+                  print(f"::error::{pathlib.Path(f).name}[{idx}]: {chunk}")
           '
 
       - name: 保存失败诊断日志
