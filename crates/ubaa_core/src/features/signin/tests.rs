@@ -225,7 +225,8 @@ fn 业务拒绝提示透传原因但严格脱敏凭据和链接() {
     assert!(!cleaned.chars().any(char::is_control));
 
     let parsed = parse_action_response_detailed(
-        br#"{"STATUS":"0","ERRMSG":"设备信息校验未通过","result":{"stuSignStatus":"0"}}"#,
+        r#"{"STATUS":"0","ERRMSG":"设备信息校验未通过","result":{"stuSignStatus":"0"}}"#
+            .as_bytes(),
     );
     let result = into_action_result(parsed.outcome).expect("明确业务拒绝应作为确定结果返回");
     assert!(!result.success);
