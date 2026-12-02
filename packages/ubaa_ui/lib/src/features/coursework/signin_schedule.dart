@@ -245,8 +245,8 @@ Future<void> executeScheduledSignin({
     onStateChanged();
 
     try {
-      if (schedule?.perform != null) {
-        final outcome = await schedule!.perform!(entry.action);
+      if (schedule?.perform case final perform?) {
+        final outcome = await perform(entry.action);
         if (!isAlive() || entry.cancelled) return;
         if (outcome == null) {
           entry.stage = SigninReservationStage.failed;

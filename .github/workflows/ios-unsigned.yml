@@ -131,9 +131,10 @@ jobs:
           import glob, pathlib
           for f in sorted(glob.glob("'"$RUNNER_TEMP"'/*.log")):
               lines = [l.strip() for l in pathlib.Path(f).read_text(errors="replace").splitlines() if l.strip()]
-              tail = lines[-25:]
-              for idx in range(0, len(tail), 5):
-                  chunk = " | ".join(tail[idx:idx+5]).replace("%", "%25").replace("\r", "").replace("\n", "")
+              salient = [l for l in lines if any(k in l for k in ["error •", "warning •", "error[", "error:", "FAILED", "Exception"])]
+              selected = (salient[:15] + lines[-10:])[-25:]
+              for idx in range(0, len(selected), 5):
+                  chunk = " | ".join(selected[idx:idx+5]).replace("%", "%25").replace("\r", "").replace("\n", "")
                   print(f"::error::{pathlib.Path(f).name}[{idx}]: {chunk}")
           '
 

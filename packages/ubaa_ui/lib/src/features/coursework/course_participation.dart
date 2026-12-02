@@ -7,7 +7,6 @@ import '../../shared/dialogs/sheet.dart';
 import '../../shared/text.dart' show uiHiddenAcademicField;
 import '../../shared/when.dart'
     show
-        uiCampusNow,
         uiClock,
         uiDirectSigninOpensAt,
         uiParseCampusTime,
@@ -415,14 +414,16 @@ class _SigninCourseCard extends StatelessWidget {
         scheduleId.isNotEmpty;
     final window = signinPhase(p, now);
     final canSignNow = !done && window.phase == SigninPhase.open;
-    final hasSubmitCapability =
-        onSignin != null || signinSchedule?.perform != null;
+    final signAction = onSignin;
+    final schedulePerform = signinSchedule?.perform;
+    final hasSubmitCapability = signAction != null || schedulePerform != null;
+    final submitOpensAt = window.submitOpensAt;
     final canReserveBeforeOpen =
         !done &&
         action != null &&
         hasSubmitCapability &&
-        window.submitOpensAt != null &&
-        now.isBefore(window.submitOpensAt!) &&
+        submitOpensAt != null &&
+        now.isBefore(submitOpensAt) &&
         !(reservation?.isActive ?? false);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
@@ -467,9 +468,9 @@ class _SigninCourseCard extends StatelessWidget {
         : window.submitOpen
         ? FilledButton(
             onPressed: writesEnabled && allowed && !(reservation?.isActive ?? false)
-                ? () => (onSignin != null
-                      ? onSignin!(action)
-                      : signinSchedule!.perform!(action))
+                ? () => (signAction != null
+                      ? signAction(action)
+                      : schedulePerform!(action))
                 : null,
             child: const Text('上课'),
           )
@@ -580,12 +581,12 @@ class _SigninCourseCard extends StatelessWidget {
                     ],
                   ],
                 ),
-                if (reservation != null)
+                if (reservation case final activeReservation?)
                   SigninReservationStatusBar(
-                    entry: reservation!,
+                    entry: activeReservation,
                     now: now,
                     coreRetryAttempt: coreRetryAttempt,
-                    onCancel: reservation!.canCancel
+                    onCancel: activeReservation.canCancel
                         ? () => onCancelReservation(scheduleId)
                         : null,
                   ),
