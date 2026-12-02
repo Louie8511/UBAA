@@ -438,14 +438,14 @@ impl BridgeClient {
     #[flutter_rust_bridge::frb(sync)]
     #[must_use]
     pub fn export_signin_diagnostics(&self) -> String {
-        let items = self
-            .signin_observer
+        self.signin_observer
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
-            .map(ubaa_core::facade::SigninTelemetryObserver::diagnostics)
-            .unwrap_or_default();
-        serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_owned())
+            .map_or_else(
+                || r#"{"clock_offset_ms":null,"active_retry_attempt":0,"entries":[]}"#.to_owned(),
+                ubaa_core::facade::SigninTelemetryObserver::export_json,
+            )
     }
 
     /// 用户主动分享完整诊断时读取原始响应；不得用于遥测或普通错误展示。

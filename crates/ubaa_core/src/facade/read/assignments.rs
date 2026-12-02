@@ -46,6 +46,17 @@ impl SigninTelemetryObserver {
         items.extend(self.webvpn.signin_telemetry.diagnostics());
         items
     }
+
+    /// 导出当前进程内存中的脱敏课堂签到诊断 JSON。
+    #[must_use]
+    pub fn export_json(&self) -> String {
+        serde_json::json!({
+            "clock_offset_ms": self.clock_offset_ms(),
+            "active_retry_attempt": self.retry_attempt(),
+            "entries": self.diagnostics(),
+        })
+        .to_string()
+    }
 }
 
 impl UbaaClient {
